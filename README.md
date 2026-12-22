@@ -9,6 +9,11 @@ Koshak is a mobile-first credential manager built with React and packaged for An
 > [!WARNING]
 > This version does not yet implement production-grade credential encryption. Credential data is currently stored in browser `localStorage` as plain JSON. The README description, UI labels, and README features should not be interpreted as proof that AES-256-GCM, Argon2, MFA, biometrics, or backend encryption are implemented.
 
+
+## Mockup
+![Mockup](https://sites.google.com/d/1BA8Md3YLcnK3z_he3yyVXHXt_8ZVgJ_q/p/13UQx0aPVC2CtpKiHFiRuPVL3sFi5Qx33/edit)
+
+
 ## Table of Contents
 
 - [Current Project Status](#current-project-status)
