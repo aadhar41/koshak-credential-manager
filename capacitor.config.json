@@ -1,5 +1,5 @@
 {
-    "appId": "com.example.app",
+    "appId": "com.koshak.app",
     "appName": "Koshak",
     "webDir": "dist",
     "bundledWebRuntime": false

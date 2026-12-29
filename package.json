@@ -15,10 +15,13 @@
   "license": "ISC",
   "dependencies": {
     "@capacitor/app": "^8.1.2",
+    "@capacitor/camera": "^8.2.10",
     "@capacitor/core": "^8.0.0",
     "@capacitor/filesystem": "^8.1.6",
     "@capacitor/share": "^8.0.3",
     "@capgo/capacitor-native-biometric": "^8.9.3",
+    "cbor-x": "^1.6.12",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.300.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0"

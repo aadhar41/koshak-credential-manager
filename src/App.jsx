@@ -10,13 +10,16 @@ import {
   saveBiometricVaultKey,
 } from './services/auth/biometricAuth';
 import { App as CapacitorApp } from '@capacitor/app';
-import React, { useEffect, useState, useMemo } from 'react';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import React, { lazy, Suspense, useEffect, useState, useMemo } from 'react';
 import { Plus, Search, Shield, Key, Mail, User, FileText, Paperclip, Eye, EyeOff, Trash2, ChevronLeft, Save, X, Lock, Download, Upload, Copy, Check, Pencil, Star, Tag, Archive, RotateCcw, SlidersHorizontal, KeyRound, ShieldAlert, ShieldCheck, Fingerprint, Unlock, Settings } from 'lucide-react';
 import VaultGate from './components/VaultGate';
-import BackupModal from './components/BackupModal';
-import PasswordGeneratorPanel from './components/PasswordGeneratorPanel';
+import PasskeyPanel from './components/PasskeyPanel';
 import { useAutoLock, DEFAULT_AUTO_LOCK_MS } from './hooks/useAutoLock';
 import { copySensitiveText } from './utils/clipboard';
+import { buildImportDiff } from './utils/importDiff';
 import {
   getVaultState,
   initializeNewVault,
@@ -24,7 +27,15 @@ import {
   unlockStoredVault,
   unlockStoredVaultWithDek,
   saveVaultRecords,
+  changeVaultMasterPassword,
 } from './services/storage/vaultStorage';
+
+const BackupModal = lazy(() => import('./components/BackupModal'));
+const GoogleDriveModal = lazy(() => import('./components/GoogleDriveModal'));
+const PasswordGeneratorPanel = lazy(() => import('./components/PasswordGeneratorPanel'));
+const TotpScreen = lazy(() => import('./components/TotpScreen'));
+const TotpQrScanner = lazy(() => import('./components/TotpQrScanner'));
+const AutofillBridge = registerPlugin('AutofillBridge');
 
 const DEFAULT_CATEGORIES = [
   // Original Categories
@@ -68,7 +79,8 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
 
   // Navigation & UI State
   const [searchQuery, setSearchQuery] = useState('');
-  const [view, setView] = useState('home'); // 'home', 'add', 'detail', 'audit', 'settings'
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [view, setView] = useState('home'); // 'home', 'add', 'detail', 'totp', 'audit', 'settings'
   const [selectedItem, setSelectedItem] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [sortBy, setSortBy] = useState('favorites');
@@ -81,8 +93,18 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   const [filterFavorites, setFilterFavorites] = useState(false);
   const [filterHasAttachments, setFilterHasAttachments] = useState(false);
   const [filterWeakPassword, setFilterWeakPassword] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(50);
   const [showPassword, setShowPassword] = useState({});
+  const [showPasswordGenerator, setShowPasswordGenerator] = useState(false);
+  const [showQrScanner, setShowQrScanner] = useState(false);
   const [backupModalMode, setBackupModalMode] = useState(null);
+  const [googleDriveModalMode, setGoogleDriveModalMode] = useState(null);
+  const [lastBackupTs, setLastBackupTs] = useState(
+    () => Number(localStorage.getItem('koshak_last_backup_ts') || 0)
+  );
   const [copiedField, setCopiedField] = useState(null);
   const [isExternalActivity, setIsExternalActivity] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -97,6 +119,10 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   const [clipboardSetting, setClipboardSetting] = useState(
     () => localStorage.getItem('koshak_clipboard_ms') || '30000'
   );
+  const [currentMasterPassword, setCurrentMasterPassword] = useState('');
+  const [newMasterPassword, setNewMasterPassword] = useState('');
+  const [confirmNewMasterPassword, setConfirmNewMasterPassword] = useState('');
+  const [passwordRotationBusy, setPasswordRotationBusy] = useState(false);
 
   // Form State
   const [formData, setFormData] = useState({
@@ -114,6 +140,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     setDek(result.dek);
     setCredentials(result.records);
     setVaultState({ status: 'unlocked' });
+    if (Capacitor.isNativePlatform()) {
+      await AutofillBridge.syncAutofillIndex({ records: result.records });
+    }
   };
 
   const handleMigrateVault = async (masterPassword) => {
@@ -121,6 +150,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     setDek(result.dek);
     setCredentials(result.records);
     setVaultState({ status: 'unlocked' });
+    if (Capacitor.isNativePlatform()) {
+      await AutofillBridge.syncAutofillIndex({ records: result.records });
+    }
   };
 
   const handleUnlockVault = async (masterPassword) => {
@@ -128,6 +160,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     setDek(result.dek);
     setCredentials(result.records);
     setVaultState({ status: 'unlocked' });
+    if (Capacitor.isNativePlatform()) {
+      await AutofillBridge.syncAutofillIndex({ records: result.records });
+    }
   };
 
   const lockVault = () => {
@@ -140,6 +175,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     resetForm();
     setView('home');
     setVaultState(getVaultState());
+    if (Capacitor.isNativePlatform()) {
+      AutofillBridge.clearAutofillIndex().catch(() => {});
+    }
   };
 
   useAutoLock({
@@ -158,6 +196,17 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     return () => window.removeEventListener('focus', resumeLock);
   }, [isExternalActivity]);
 
+  useEffect(() => {
+    if (!dek) return;
+    const last = Number(localStorage.getItem('koshak_last_backup_ts') || 0);
+    setLastBackupTs(last);
+  }, [dek]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearchQuery(searchQuery), 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
   const handleCopyField = async (fieldKey, textValue, autoClearMs = Number(clipboardSetting)) => {
     try {
       await copySensitiveText(textValue, autoClearMs);
@@ -165,6 +214,20 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       setTimeout(() => {
         setCopiedField((prev) => (prev === fieldKey ? null : prev));
       }, 2000);
+      if (selectedItem?.id) {
+        const now = Date.now();
+        const nextRecords = credentials.map((item) =>
+          item.id === selectedItem.id
+            ? {
+                ...item,
+                useCount: Number(item.useCount || 0) + 1,
+                lastUsedAtTs: now,
+              }
+            : item
+        );
+        await persistRecords(nextRecords);
+        setSelectedItem(nextRecords.find((item) => item.id === selectedItem.id) || selectedItem);
+      }
     } catch {
       // Clipboard unavailable
     }
@@ -174,6 +237,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     if (!dek) return false;
     await saveVaultRecords(nextRecords, dek);
     setCredentials(nextRecords);
+    if (Capacitor.isNativePlatform()) {
+      await AutofillBridge.syncAutofillIndex({ records: nextRecords });
+    }
     return true;
   };
 
@@ -206,11 +272,45 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     });
   };
 
-  const downloadFile = (file) => {
+  const downloadFile = async (file) => {
+    const safeName = String(file.name || 'koshak-attachment').replace(/[<>:"/\\|?*\x00-\x1F]/g, '_');
+    if (Capacitor.isNativePlatform()) {
+      setIsExternalActivity(true);
+      try {
+        const dataUrlMatch = String(file.url || '').match(/^data:[^;]+;base64,(.+)$/);
+        if (!dataUrlMatch) {
+          throw new Error('Attachment is not a readable base64 data URL.');
+        }
+        await Filesystem.writeFile({
+          path: safeName,
+          data: dataUrlMatch[1],
+          directory: Directory.Cache,
+        });
+        const { uri } = await Filesystem.getUri({
+          path: safeName,
+          directory: Directory.Cache,
+        });
+        const shareSupport = await Share.canShare();
+        if (!shareSupport.value) {
+          throw new Error('Sharing files is not supported on this device.');
+        }
+        await Share.share({
+          files: [uri],
+          title: safeName,
+          dialogTitle: 'Save or share attachment',
+        });
+      } catch (error) {
+        setSaveError(error instanceof Error ? error.message : 'Unable to save attachment.');
+      } finally {
+        setIsExternalActivity(false);
+      }
+      return;
+    }
+
     try {
       const link = document.createElement('a');
       link.href = file.url;
-      link.download = file.name;
+      link.download = safeName;
       link.style.display = 'none';
       document.body.appendChild(link);
       link.click();
@@ -261,6 +361,22 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     if (saved && selectedItem?.id === id) {
       setSelectedItem(nextRecords.find((c) => c.id === id) || null);
     }
+  };
+
+  const openCredential = async (item) => {
+    const now = Date.now();
+    const nextRecords = credentials.map((credential) =>
+      credential.id === item.id
+        ? {
+            ...credential,
+            useCount: Number(credential.useCount || 0) + 1,
+            lastUsedAtTs: now,
+          }
+        : credential
+    );
+    await persistRecords(nextRecords);
+    setSelectedItem(nextRecords.find((credential) => credential.id === item.id) || item);
+    setView('detail');
   };
 
   const saveCredential = async (event) => {
@@ -429,8 +545,80 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     }
   };
 
+  const toggleSelection = (id) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectAllFiltered = () => {
+    const filteredIds = filteredCredentials.map((item) => item.id);
+    const allSelected = filteredIds.every((id) => selectedIds.has(id));
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      filteredIds.forEach((id) => {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      });
+      return next;
+    });
+  };
+
+  const bulkUpdateSelected = async (action) => {
+    if (selectedIds.size === 0) return;
+    if (action === 'purge' && !window.confirm(`Permanently delete ${selectedIds.size} selected credential(s)?`)) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const now = Date.now();
+      const ids = new Set(selectedIds);
+      let nextRecords;
+      if (action === 'purge') {
+        nextRecords = credentials.filter((item) => !ids.has(item.id));
+      } else {
+        nextRecords = credentials.map((item) => {
+          if (!ids.has(item.id)) return item;
+          if (action === 'archive') {
+            return { ...item, isArchived: true, isTrashed: false, updatedAtTs: now };
+          }
+          if (action === 'unarchive') {
+            return { ...item, isArchived: false, updatedAtTs: now };
+          }
+          if (action === 'trash') {
+            return {
+              ...item,
+              isTrashed: true,
+              isArchived: false,
+              trashedAt: new Date(now).toLocaleDateString(),
+              trashedAtTs: now,
+              updatedAtTs: now,
+            };
+          }
+          return {
+            ...item,
+            isTrashed: false,
+            isArchived: false,
+            trashedAt: null,
+            trashedAtTs: null,
+            updatedAtTs: now,
+          };
+        });
+      }
+      await persistRecords(nextRecords);
+      setSelectedIds(new Set());
+      setSelectionMode(false);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const resetForm = () => {
     setEditingId(null);
+    setShowPasswordGenerator(false);
     setSaveError('');
     setFormData({
       title: '',
@@ -452,7 +640,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   };
 
   // Encrypted Import/Export Handlers (SV-016)
-  const handleMergedImport = async (importedRecords) => {
+  const handleMergedImport = async (importedRecords, backupPassword = '') => {
     const recordsById = new Map(credentials.map((item) => [item.id, item]));
     const importedIds = [];
 
@@ -463,6 +651,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
         createdAt: item.createdAt || new Date().toLocaleDateString(),
         attachments: Array.isArray(item.attachments) ? item.attachments : [],
       };
+
+      const handleImportPreview = (importedRecords) =>
+        buildImportDiff(importedRecords, credentials);
       const existing = recordsById.get(normalized.id);
 
       if (!existing) {
@@ -491,10 +682,33 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       ...importedIds.map((id) => recordsById.get(id)),
       ...credentials.map((item) => recordsById.get(item.id) || item),
     ];
+    if (!dek) {
+      if (backupPassword.length < 8) {
+        throw new Error('A backup passphrase is required to create a new vault from an encrypted backup.');
+      }
+      const initialized = await initializeNewVault(backupPassword, mergedRecords, kdfIterations);
+      setDek(initialized.dek);
+      setCredentials(initialized.records);
+      setVaultState({ status: 'unlocked' });
+      if (Capacitor.isNativePlatform()) {
+        await AutofillBridge.syncAutofillIndex({ records: initialized.records });
+      }
+      return;
+    }
+
     const saved = await persistRecords(mergedRecords);
     if (!saved) {
       throw new Error('The vault was locked before the backup could be imported.');
     }
+    const now = Date.now();
+    localStorage.setItem('koshak_last_backup_ts', String(now));
+    setLastBackupTs(now);
+  };
+
+  const handleBackupCompleted = () => {
+    const now = Date.now();
+    localStorage.setItem('koshak_last_backup_ts', String(now));
+    setLastBackupTs(now);
   };
 
   const handleBiometricUnlock = async () => {
@@ -507,6 +721,45 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     setDek(result.dek);
     setCredentials(result.records);
     setVaultState({ status: 'unlocked' });
+    if (Capacitor.isNativePlatform()) {
+      await AutofillBridge.syncAutofillIndex({ records: result.records });
+    }
+  };
+
+  const handleChangeMasterPassword = async (e) => {
+    e.preventDefault();
+    setSettingsError('');
+    if (currentMasterPassword.length < 8 || newMasterPassword.length < 8) {
+      setSettingsError('Current and new Master Passwords must both be at least 8 characters.');
+      return;
+    }
+    if (newMasterPassword !== confirmNewMasterPassword) {
+      setSettingsError('New Master Password confirmation does not match.');
+      return;
+    }
+    setPasswordRotationBusy(true);
+    try {
+      const result = await changeVaultMasterPassword(
+        currentMasterPassword,
+        newMasterPassword,
+        kdfIterations
+      );
+      setDek(result.dek);
+      setCredentials(result.records);
+      if (Capacitor.isNativePlatform()) {
+        await AutofillBridge.syncAutofillIndex({ records: result.records });
+      }
+      setCurrentMasterPassword('');
+      setNewMasterPassword('');
+      setConfirmNewMasterPassword('');
+      setSettingsError('');
+    } catch (error) {
+      setSettingsError(
+        error instanceof Error ? error.message : 'Unable to change the Master Password.'
+      );
+    } finally {
+      setPasswordRotationBusy(false);
+    }
   };
 
   React.useEffect(() => {
@@ -514,7 +767,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     const setupBack = async () => {
       try {
         listener = await CapacitorApp.addListener('backButton', () => {
-          if (view === 'detail' || view === 'form' || view === 'audit' || view === 'settings') {
+          if (view === 'detail' || view === 'form' || view === 'totp' || view === 'audit' || view === 'settings') {
             setView('home');
           } else {
             CapacitorApp.minimizeApp();
@@ -619,7 +872,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   }, [view, selectedItem?.id, selectedItem?.totpSecret]);
 
   const filteredCredentials = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.trim().toLowerCase();
     const filtered = credentials.filter((item) => {
       if (vaultSection === 'active' && (item.isArchived || item.isTrashed)) return false;
       if (vaultSection === 'archive' && (!item.isArchived || item.isTrashed)) return false;
@@ -653,6 +906,11 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     const getUpdatedTs = (item) => item.updatedAtTs ?? getCreatedTs(item);
 
     return [...filtered].sort((a, b) => {
+      if (sortBy === 'frequent') {
+        const useDiff = Number(b.useCount || 0) - Number(a.useCount || 0);
+        if (useDiff !== 0) return useDiff;
+        return getUpdatedTs(b) - getUpdatedTs(a);
+      }
       if (sortBy === 'favorites') {
         const favDiff = Number(Boolean(b.isFavorite)) - Number(Boolean(a.isFavorite));
         if (favDiff !== 0) return favDiff;
@@ -666,7 +924,12 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       }
       return getCreatedTs(b) - getCreatedTs(a);
     });
-  }, [credentials, searchQuery, sortBy, selectedCategory, vaultSection, filterFavorites, filterHasAttachments, filterWeakPassword]);
+  }, [credentials, debouncedSearchQuery, sortBy, selectedCategory, vaultSection, filterFavorites, filterHasAttachments, filterWeakPassword]);
+
+  const visibleCredentials = useMemo(
+    () => filteredCredentials.slice(0, visibleLimit),
+    [filteredCredentials, visibleLimit]
+  );
 
   const activeFilterCount =
     Number(filterFavorites) +
@@ -691,7 +954,18 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             <KoshakLogo size={34} />
             <h1 className="text-xl font-bold tracking-tight text-[#EFE0B9]">Koshak</h1>
           </div>
+
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectionMode((current) => !current);
+                setSelectedIds(new Set());
+              }}
+              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-600"
+            >
+              {selectionMode ? 'Cancel' : 'Select'}
+            </button>
             <button
               type="button"
               aria-label="Open security audit"
@@ -727,6 +1001,18 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               <span>Lock</span>
             </button>
           </div>
+        </div>
+
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2 shadow-sm">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Backup Reminder</p>
+          <p className="text-xs text-slate-600">
+            {lastBackupTs
+              ? `Last encrypted backup: ${new Date(lastBackupTs).toLocaleString()}`
+              : 'No encrypted backup recorded yet.'}
+          </p>
+          <button type="button" onClick={() => setBackupModalMode('export')} className="w-full rounded-xl bg-[#0E1726] px-3 py-2.5 text-xs font-bold text-[#EFE0B9]">
+            Export a fresh backup
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -845,12 +1131,44 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               className="text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-indigo-500"
             >
               <option value="favorites">Favorites First</option>
+              <option value="frequent">Mostly Used</option>
               <option value="title">Title (A–Z)</option>
               <option value="updated">Recently Updated</option>
               <option value="created">Newest Created</option>
             </select>
           </div>
         )}
+        {selectionMode && (
+          <div className="fixed left-3 right-3 z-40 mx-auto max-w-md rounded-2xl bg-[#0E1726] px-4 py-3 text-white shadow-xl" style={{ bottom: 'calc(76px + env(safe-area-inset-bottom, 16px))' }}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold">{selectedIds.size} selected</span>
+              <div className="flex gap-1.5">
+                <button type="button" onClick={selectAllFiltered} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-[10px] font-bold">
+                  {filteredCredentials.every((item) => selectedIds.has(item.id)) ? 'Clear all' : 'Select all'}
+                </button>
+                {vaultSection === 'active' && (
+                  <>
+                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('archive')} className="rounded-lg bg-[#D6BA82] px-2.5 py-1.5 text-[10px] font-bold text-[#0E1726] disabled:opacity-40">Archive</button>
+                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('trash')} className="rounded-lg bg-red-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40">Trash</button>
+                  </>
+                )}
+                {vaultSection === 'archive' && (
+                  <>
+                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('unarchive')} className="rounded-lg bg-[#D6BA82] px-2.5 py-1.5 text-[10px] font-bold text-[#0E1726] disabled:opacity-40">Unarchive</button>
+                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('trash')} className="rounded-lg bg-red-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40">Trash</button>
+                  </>
+                )}
+                {vaultSection === 'trash' && (
+                  <>
+                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('restore')} className="rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40">Restore</button>
+                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('purge')} className="rounded-lg bg-red-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40">Delete</button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
         {filteredCredentials.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-64 text-slate-400">
             <Lock size={48} className="mb-3 opacity-20" />
@@ -866,12 +1184,36 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             )}
           </div>
         ) : (
-          filteredCredentials.map(item => (
+          visibleCredentials.map(item => (
             <div
               key={item.id}
-              onClick={() => { setSelectedItem(item); setView('detail'); }}
+              onClick={() => {
+                if (selectionMode) toggleSelection(item.id);
+                else {
+                  openCredential(item);
+                }
+              }}
               className="p-4 bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer flex items-center gap-4"
             >
+              {selectionMode && (
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(item.id)}
+                  onChange={() => toggleSelection(item.id)}
+                  onClick={(e) => e.stopPropagation()}
+                  className="h-4 w-4 shrink-0 accent-[#D6BA82]"
+                  aria-label={`Select ${item.title}`}
+                />
+              )}
+              {filteredCredentials.length > visibleCredentials.length && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((limit) => limit + 50)}
+                  className="w-full rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-600"
+                >
+                  Show more ({filteredCredentials.length - visibleCredentials.length} remaining)
+                </button>
+              )}
               <div className="w-10 h-10 rounded-full bg-indigo-50 flex items-center justify-center text-[var(--koshak-gold-500)]">
                 <Key size={20} />
               </div>
@@ -1052,6 +1394,23 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                 {showPassword['new'] ? <EyeOff size={18} /> : <Eye size={18} />}
               </button>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowPasswordGenerator((current) => !current)}
+              className="mt-2 text-[11px] font-bold text-[#0E1726] hover:text-[#B39256]"
+            >
+              {showPasswordGenerator ? 'Hide password generator' : 'Generate a secure password'}
+            </button>
+            {showPasswordGenerator && (
+              <Suspense fallback={<p className="text-xs text-slate-400">Loading generator...</p>}>
+                <PasswordGeneratorPanel
+                  currentPassword={formData.password}
+                  onApplyPassword={(password) =>
+                    setFormData((prev) => ({ ...prev, password }))
+                  }
+                />
+              </Suspense>
+            )}
           </div>
 
           <div className="space-y-1">
@@ -1073,6 +1432,13 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             {formData.totpSecret && !isValidBase32Secret(formData.totpSecret) && (
               <p className="text-[11px] text-amber-600 font-medium">Enter a valid Base32 secret or otpauth://totp URI.</p>
             )}
+            <button
+              type="button"
+              onClick={() => setShowQrScanner(true)}
+              className="mt-2 text-[11px] font-bold text-[#0E1726] hover:text-[#B39256]"
+            >
+              Scan TOTP QR
+            </button>
           </div>
 
           <div className="space-y-1">
@@ -1208,7 +1574,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
         </div>
       </header>
 
-      <main className="flex-1 overflow-y-auto no-scrollbar p-6 space-y-6">
+      <main className="flex-1 overflow-y-auto no-scrollbar p-6 pb-[calc(96px+env(safe-area-inset-bottom,24px))] space-y-6">
         {selectedItem.totpSecret && (
           <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-sm flex items-center justify-between">
             <div>
@@ -1387,6 +1753,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       { key: 'weak', title: 'Weak Passwords', items: auditReport.weak, badge: 'bg-red-50 text-red-700' },
       { key: 'reused', title: 'Reused Passwords', items: auditReport.reused, badge: 'bg-amber-50 text-amber-700' },
       { key: 'missing2fa', title: 'Missing 2FA', items: auditReport.missing2fa, badge: 'bg-[var(--koshak-gold-100)] text-[var(--koshak-navy-900)]' },
+      { key: 'aged', title: 'Aged >180 Days', items: auditReport.aged, badge: 'bg-slate-100 text-slate-700' },
     ];
 
     return (
@@ -1513,6 +1880,43 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                       Protects the vault key with your device biometrics.
                     </p>
                   </div>
+
+                  <form onSubmit={handleChangeMasterPassword} className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-3 shadow-sm">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Change Master Password
+                    </p>
+                    <input
+                      type="password"
+                      value={currentMasterPassword}
+                      onChange={(e) => setCurrentMasterPassword(e.target.value)}
+                      placeholder="Current Master Password"
+                      autoComplete="current-password"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#B39256]"
+                    />
+                    <input
+                      type="password"
+                      value={newMasterPassword}
+                      onChange={(e) => setNewMasterPassword(e.target.value)}
+                      placeholder="New Master Password"
+                      autoComplete="new-password"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#B39256]"
+                    />
+                    <input
+                      type="password"
+                      value={confirmNewMasterPassword}
+                      onChange={(e) => setConfirmNewMasterPassword(e.target.value)}
+                      placeholder="Confirm new Master Password"
+                      autoComplete="new-password"
+                      className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#B39256]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={passwordRotationBusy}
+                      className="w-full rounded-xl bg-[#0E1726] px-3 py-2.5 text-xs font-bold text-[#EFE0B9] disabled:opacity-60"
+                    >
+                      {passwordRotationBusy ? 'Rotating encryption key...' : 'Change Master Password'}
+                    </button>
+                  </form>
                   <button
                     type="button"
                     onClick={toggleBiometricPref}
@@ -1568,6 +1972,8 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                 </div>
               </div>
 
+              <PasskeyPanel />
+
               <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2.5 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Encrypted Backup (.koshak JSON)
@@ -1588,6 +1994,24 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                   >
                     <Upload size={18} />
                     <span>Import Backup</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setGoogleDriveModalMode('export')}
+                    className="p-3 rounded-xl border border-[#D6BA82]/40 bg-[#EFE0B9]/20 text-[#0E1726] font-bold text-xs flex flex-col items-center gap-1.5"
+                  >
+                    <Upload size={18} />
+                    <span>Drive Upload</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGoogleDriveModalMode('import')}
+                    className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 font-bold text-xs flex flex-col items-center gap-1.5"
+                  >
+                    <Download size={18} />
+                    <span>Drive Restore</span>
                   </button>
                 </div>
               </div>
@@ -1659,6 +2083,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       { id: 'active', label: 'Vault', icon: ShieldCheck, count: sectionCounts.active, onClick: () => { setVaultSection('active'); setView('home'); }, active: view === 'home' && vaultSection === 'active' },
       { id: 'archive', label: 'Archive', icon: Archive, count: sectionCounts.archive, onClick: () => { setVaultSection('archive'); setView('home'); }, active: view === 'home' && vaultSection === 'archive' },
       { id: 'trash', label: 'Trash', icon: Trash2, count: sectionCounts.trash, onClick: () => { setVaultSection('trash'); setView('home'); }, active: view === 'home' && vaultSection === 'trash' },
+      { id: 'totp', label: '2FA', icon: KeyRound, count: protected2faCount, onClick: () => setView('totp'), active: view === 'totp' },
       { id: 'audit', label: 'Audit', icon: ShieldAlert, count: auditReport.weak.length + auditReport.reused.length, onClick: () => setView('audit'), active: view === 'audit' },
       { id: 'settings', label: 'Settings', icon: Settings, count: 0, onClick: () => setView('settings'), active: view === 'settings' },
     ];
@@ -1666,7 +2091,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     return (
       <nav
         aria-label="Primary navigation"
-        className="bg-white border-t border-slate-200 px-2 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] grid grid-cols-5 gap-1 sticky bottom-0 z-20"
+        className="bg-white border-t border-slate-200 px-2 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] grid grid-cols-6 gap-1 sticky bottom-0 z-20"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -1711,23 +2136,63 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               onMigrate={handleMigrateVault}
               onUnlock={handleUnlockVault}
               onBiometricUnlock={handleBiometricUnlock}
+              onImportBackup={() => setBackupModalMode('import')}
             />
           ) : (
             <>
               {view === 'home' && renderHome()}
               {view === 'add' && renderAdd()}
               {view === 'detail' && renderDetail()}
+              {view === 'totp' && (
+                <Suspense fallback={<p className="p-6 text-center text-xs text-slate-400">Loading authenticator...</p>}>
+                  <TotpScreen
+                    credentials={credentials}
+                    onOpenCredential={(item) => {
+                      openCredential(item);
+                    }}
+                  />
+                </Suspense>
+              )}
               {view === 'audit' && renderAudit()}
               {view === 'settings' && renderSettings()}
               {backupModalMode && (
-                <BackupModal
-                  mode={backupModalMode}
-                  records={credentials}
-                  kdfIterations={kdfIterations}
-                  onImportRecords={handleMergedImport}
-                  onClose={() => setBackupModalMode(null)}
-                  onExternalActivityChange={setIsExternalActivity}
-                />
+                <Suspense fallback={<p className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B14]/75 text-xs text-white">Loading backup tools...</p>}>
+                  <BackupModal
+                    mode={backupModalMode}
+                    records={credentials}
+                    kdfIterations={kdfIterations}
+                    onImportRecords={handleMergedImport}
+                    onPreviewImport={handleImportPreview}
+                    onClose={() => setBackupModalMode(null)}
+                    onExternalActivityChange={setIsExternalActivity}
+                    onBackupCompleted={handleBackupCompleted}
+                  />
+                </Suspense>
+              )}
+              {googleDriveModalMode && (
+                <Suspense fallback={<p className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B14]/75 text-xs text-white">Loading Google Drive...</p>}>
+                  <GoogleDriveModal
+                    mode={googleDriveModalMode}
+                    records={credentials}
+                    kdfIterations={kdfIterations}
+                    onImportRecords={handleMergedImport}
+                    onPreviewImport={handleImportPreview}
+                    onClose={() => setGoogleDriveModalMode(null)}
+                    onExternalActivityChange={setIsExternalActivity}
+                    onBackupCompleted={handleBackupCompleted}
+                    onBackupCompleted={handleBackupCompleted}
+                  />
+                </Suspense>
+              )}
+              {showQrScanner && (
+                <Suspense fallback={null}>
+                  <TotpQrScanner
+                    onDetected={(secret) =>
+                      setFormData((prev) => ({ ...prev, totpSecret: secret }))
+                    }
+                    onClose={() => setShowQrScanner(false)}
+                  />
+                </Suspense>
               )}
             </>
           )}

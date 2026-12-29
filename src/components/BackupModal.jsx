@@ -13,8 +13,10 @@ const BackupModal = ({
   records,
   kdfIterations,
   onImportRecords,
+  onPreviewImport,
   onClose,
   onExternalActivityChange,
+  onBackupCompleted,
 }) => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -25,12 +27,29 @@ const BackupModal = ({
   const [busy, setBusy] = useState(false);
   const [readingFile, setReadingFile] = useState(false);
   const [exportedBackup, setExportedBackup] = useState(null);
+  const [importPreview, setImportPreview] = useState(null);
+  const [nativeCanShare, setNativeCanShare] = useState(false);
 
   useEffect(() => () => {
     if (exportedBackup?.url) {
       URL.revokeObjectURL(exportedBackup.url);
     }
   }, [exportedBackup]);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let active = true;
+    Share.canShare()
+      .then((result) => {
+        if (active) setNativeCanShare(Boolean(result.value));
+      })
+      .catch(() => {
+        if (active) setNativeCanShare(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleFileSelect = (event) => {
     onExternalActivityChange?.(false);
@@ -81,7 +100,7 @@ const BackupModal = ({
 
   const canShareBackup = () => {
     if (Capacitor.isNativePlatform()) {
-      return true;
+      return nativeCanShare;
     }
 
     if (!exportedBackup || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
@@ -107,14 +126,18 @@ const BackupModal = ({
 
     try {
       if (isNativePlatform) {
-        const savedFile = await Filesystem.writeFile({
+        await Filesystem.writeFile({
           path: exportedBackup.fileName,
           data: exportedBackup.content,
           directory: Directory.Cache,
           encoding: Encoding.UTF8,
         });
+        const { uri } = await Filesystem.getUri({
+          path: exportedBackup.fileName,
+          directory: Directory.Cache,
+        });
         await Share.share({
-          files: [savedFile.uri],
+          files: [uri],
           title: 'Koshak Encrypted Backup',
           dialogTitle: 'Save encrypted backup',
         });
@@ -155,6 +178,7 @@ const BackupModal = ({
         const file = new File([encryptedJson], fileName, { type: 'application/json' });
         const url = URL.createObjectURL(file);
         setExportedBackup({ file, fileName, url, content: encryptedJson });
+        onBackupCompleted?.();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to create encrypted backup.');
       } finally {
@@ -183,7 +207,13 @@ const BackupModal = ({
       if (result.records.length === 0) {
         throw new Error('No valid credential records found in backup.');
       }
-      await onImportRecords(result.records);
+      if (onPreviewImport && !importPreview) {
+        const preview = await onPreviewImport(result.records);
+        setImportPreview({ ...preview, records: result.records, password });
+        return;
+      }
+      await onImportRecords(importPreview?.records || result.records, importPreview?.password || password);
+      onBackupCompleted?.();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to decrypt backup file.');
@@ -295,6 +325,33 @@ const BackupModal = ({
             <div role="alert" className="flex items-center gap-2 rounded-xl border border-red-400/30 bg-red-950/50 p-3 text-xs text-red-200">
               <AlertCircle size={16} className="shrink-0" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {mode === 'import' && importPreview && (
+            <div className="rounded-xl border border-[#D6BA82]/30 bg-[#162338] p-3 text-xs text-slate-200">
+              <p className="font-bold text-[#EFE0B9]">Import preview</p>
+              <p className="mt-1">
+                Add {importPreview.addCount} • Update {importPreview.updateCount} • Skip {importPreview.skipCount} • Conflicts {importPreview.conflictCount}
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await onImportRecords(importPreview.records, importPreview.password);
+                    onClose();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed to merge backup.');
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                disabled={busy}
+                className="mt-3 w-full rounded-xl bg-[#D6BA82] py-2.5 text-xs font-bold text-[#0E1726] disabled:opacity-60"
+              >
+                Confirm Merge
+              </button>
             </div>
           )}
 

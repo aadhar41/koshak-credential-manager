@@ -19,11 +19,13 @@ export function runSecurityAudit(credentials = []) {
       weak: [],
       reused: [],
       missing2fa: [],
+      aged: [],
     };
   }
 
   const weak = [];
   const missing2fa = [];
+  const aged = [];
   const pwdMap = new Map();
 
   for (const item of active) {
@@ -33,6 +35,10 @@ export function runSecurityAudit(credentials = []) {
     }
     if (!item.totpSecret) {
       missing2fa.push(item);
+    }
+    const ageTs = item.updatedAtTs ?? item.createdAtTs ?? 0;
+    if (ageTs > 0 && Date.now() - ageTs > 180 * 24 * 60 * 60 * 1000) {
+      aged.push(item);
     }
     if (pwd) {
       const list = pwdMap.get(pwd) || [];
@@ -52,7 +58,8 @@ export function runSecurityAudit(credentials = []) {
   const weakPenalty = (weak.length / active.length) * 45;
   const reusedPenalty = (reused.length / active.length) * 40;
   const twoFaPenalty = (missing2fa.length / active.length) * 15;
-  const score = Math.max(0, Math.round(100 - weakPenalty - reusedPenalty - twoFaPenalty));
+  const agedPenalty = (aged.length / active.length) * 10;
+  const score = Math.max(0, Math.round(100 - weakPenalty - reusedPenalty - twoFaPenalty - agedPenalty));
 
   return {
     score,
@@ -60,5 +67,6 @@ export function runSecurityAudit(credentials = []) {
     weak,
     reused,
     missing2fa,
+    aged,
   };
 }

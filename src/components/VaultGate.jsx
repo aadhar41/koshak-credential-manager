@@ -9,6 +9,7 @@ const VaultGate = ({
   onMigrate,
   onUnlock,
   onBiometricUnlock,
+  onImportBackup,
 }) => {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -180,6 +181,15 @@ const VaultGate = ({
             {!submitting && <ArrowRight size={18} />}
           </button>
         </form>
+        {isSetupMode && (
+          <button
+            type="button"
+            onClick={onImportBackup}
+            className="w-full rounded-2xl border border-[#D6BA82]/40 py-3 text-sm font-bold text-[#EFE0B9] hover:bg-[#162238]"
+          >
+            Import an Encrypted Backup
+          </button>
+        )}
               {biometricEnabled && vaultState.status === 'locked' && (
                 <button
                   type="button"
