@@ -79,6 +79,7 @@ jobs:
         run: chmod +x android/gradlew
 
       - name: Restore stable Android signing key
+        if: github.event_name == 'push'
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -90,13 +91,15 @@ jobs:
             exit 1
           fi
           KEYSTORE_PATH="$RUNNER_TEMP/koshak-release.keystore"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_PATH"
           echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
       - name: Build signed release APK
+        if: github.event_name == 'push'
         run: cd android && ./gradlew assembleRelease
 
       - name: Rename Generated APK
+        if: github.event_name == 'push'
         id: locate_apk
         run: |
           RAW_APK=$(find android/app/build/outputs/apk -name "*.apk" | head -n 1)
@@ -111,7 +114,18 @@ jobs:
           echo "Renamed $RAW_APK -> $DEST_APK"
           echo "apk_path=${DEST_APK}" >> $GITHUB_OUTPUT
 
+      - name: Verify APK Signature
+        if: github.event_name == 'push'
+        run: |
+          BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$BUILD_TOOLS_DIR" ]; then
+            echo "::error::Android SDK build-tools not found."
+            exit 1
+          fi
+          java -jar "$BUILD_TOOLS_DIR/lib/apksigner.jar" verify --verbose --print-certs "${{ steps.locate_apk.outputs.apk_path }}"
+
       - name: Upload APK Workflow Artifact
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.version.outputs.apk_filename }}
