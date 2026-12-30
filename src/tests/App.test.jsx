@@ -147,6 +147,7 @@ describe('Koshak Encrypted Vault Lifecycle', () => {
       expect(screen.getByRole('button', { name: /Decrypt & Merge Records/i })).toBeEnabled();
     });
     fireEvent.click(screen.getByRole('button', { name: /Decrypt & Merge Records/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Confirm Merge/i }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -207,6 +208,7 @@ describe('Koshak Encrypted Vault Lifecycle', () => {
       expect(screen.getByRole('button', { name: /Decrypt & Merge Records/i })).toBeEnabled();
     });
     fireEvent.click(screen.getByRole('button', { name: /Decrypt & Merge Records/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Confirm Merge/i }));
 
     expect(await screen.findByText('Imported account')).toBeInTheDocument();
   });

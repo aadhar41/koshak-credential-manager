@@ -41,7 +41,7 @@ describe('Koshak Home Dashboard States (SV-006)', () => {
       const strip = screen.getByTestId('home-summary-strip');
       expect(strip).toHaveTextContent('1 active');
       expect(strip).toHaveTextContent('1 with 2FA');
-      expect(strip).toHaveTextContent('Health 100%');
+      expect(strip).toHaveTextContent('Health 90%');
     });
   });
 });

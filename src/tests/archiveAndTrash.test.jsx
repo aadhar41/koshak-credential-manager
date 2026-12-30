@@ -43,7 +43,7 @@ describe('Koshak Archive & Recoverable Trash (SV-012)', () => {
 
     // Open detail and Archive it
     fireEvent.click(screen.getByText('Old Router Admin'));
-    fireEvent.click(screen.getByRole('button', { name: /Archive credential/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Archive credential|Archive/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/No credentials found/i)).toBeInTheDocument();

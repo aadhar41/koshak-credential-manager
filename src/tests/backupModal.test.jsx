@@ -6,7 +6,8 @@ import { createEncryptedBackup } from '../services/backup/encryptedBackup';
 const nativeExport = vi.hoisted(() => ({
   isNativePlatform: vi.fn(),
   writeFile: vi.fn(),
-  share: vi.fn(),
+  canShare: vi.fn().mockResolvedValue({ value: true }),
+    share: vi.fn(),
 }));
 
 vi.mock('@capacitor/core', () => ({
@@ -16,11 +17,14 @@ vi.mock('@capacitor/core', () => ({
 vi.mock('@capacitor/filesystem', () => ({
   Directory: { Cache: 'CACHE' },
   Encoding: { UTF8: 'utf8' },
-  Filesystem: { writeFile: nativeExport.writeFile },
+  Filesystem: {
+    writeFile: nativeExport.writeFile,
+    getUri: vi.fn().mockResolvedValue({ uri: 'file:///cache/koshak-backup.json' }),
+  },
 }));
 
 vi.mock('@capacitor/share', () => ({
-  Share: { share: nativeExport.share },
+  Share: { canShare: nativeExport.canShare, share: nativeExport.share },
 }));
 
 const records = [
@@ -179,7 +183,7 @@ describe('Koshak Backup Modal', () => {
     fireEvent.click(screen.getByRole('button', { name: /Decrypt & Merge Records/i }));
 
     await waitFor(() => {
-      expect(onImportRecords).toHaveBeenCalledWith(records);
+      expect(onImportRecords).toHaveBeenCalledWith(records, 'BackupPass#2026');
       expect(onClose).toHaveBeenCalledOnce();
     });
   });

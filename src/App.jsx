@@ -1,3 +1,5 @@
+// 1. React import
+import React, { lazy, Suspense, useCallback, useDeferredValue, useEffect, useRef, useState, useMemo } from 'react';
 import { generateTotpCode, getTotpTimeRemaining, formatTotpCode, parseTotpSecret, isValidBase32Secret } from './services/crypto/totp';
 import { runSecurityAudit } from './services/crypto/securityAudit';
 import KoshakLogo from './components/KoshakLogo';
@@ -13,9 +15,9 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import React, { lazy, Suspense, useEffect, useState, useMemo } from 'react';
 import { Plus, Search, Shield, Key, Mail, User, FileText, Paperclip, Eye, EyeOff, Trash2, ChevronLeft, Save, X, Lock, Download, Upload, Copy, Check, Pencil, Star, Tag, Archive, RotateCcw, SlidersHorizontal, KeyRound, ShieldAlert, ShieldCheck, Fingerprint, Unlock, Settings } from 'lucide-react';
 import VaultGate from './components/VaultGate';
+import BackupModal from './components/BackupModal';
 import PasskeyPanel from './components/PasskeyPanel';
 import { useAutoLock, DEFAULT_AUTO_LOCK_MS } from './hooks/useAutoLock';
 import { copySensitiveText } from './utils/clipboard';
@@ -30,7 +32,6 @@ import {
   changeVaultMasterPassword,
 } from './services/storage/vaultStorage';
 
-const BackupModal = lazy(() => import('./components/BackupModal'));
 const GoogleDriveModal = lazy(() => import('./components/GoogleDriveModal'));
 const PasswordGeneratorPanel = lazy(() => import('./components/PasswordGeneratorPanel'));
 const TotpScreen = lazy(() => import('./components/TotpScreen'));
@@ -79,7 +80,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
 
   // Navigation & UI State
   const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [view, setView] = useState('home'); // 'home', 'add', 'detail', 'totp', 'audit', 'settings'
   const [selectedItem, setSelectedItem] = useState(null);
   const [editingId, setEditingId] = useState(null);
@@ -123,6 +124,8 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   const [newMasterPassword, setNewMasterPassword] = useState('');
   const [confirmNewMasterPassword, setConfirmNewMasterPassword] = useState('');
   const [passwordRotationBusy, setPasswordRotationBusy] = useState(false);
+
+  const saveQueueRef = useRef(Promise.resolve());
 
   // Form State
   const [formData, setFormData] = useState({
@@ -174,6 +177,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     setSearchQuery('');
     resetForm();
     setView('home');
+    setBackupModalMode(null);
+    setGoogleDriveModalMode(null);
+    setShowQrScanner(false);
     setVaultState(getVaultState());
     if (Capacitor.isNativePlatform()) {
       AutofillBridge.clearAutofillIndex().catch(() => {});
@@ -201,11 +207,6 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     const last = Number(localStorage.getItem('koshak_last_backup_ts') || 0);
     setLastBackupTs(last);
   }, [dek]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedSearchQuery(searchQuery), 250);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
 
   const handleCopyField = async (fieldKey, textValue, autoClearMs = Number(clipboardSetting)) => {
     try {
@@ -235,7 +236,10 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
 
   const persistRecords = async (nextRecords) => {
     if (!dek) return false;
-    await saveVaultRecords(nextRecords, dek);
+    // Run writes one at a time so an older save cannot overwrite a newer one.
+    const write = saveQueueRef.current.then(() => saveVaultRecords(nextRecords, dek));
+    saveQueueRef.current = write.catch(() => {});
+    await write;
     setCredentials(nextRecords);
     if (Capacitor.isNativePlatform()) {
       await AutofillBridge.syncAutofillIndex({ records: nextRecords });
@@ -290,7 +294,8 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
           path: safeName,
           directory: Directory.Cache,
         });
-        const shareSupport = await Share.canShare();
+        const shareSupport =
+        typeof Share?.canShare === 'function' ? await Share.canShare() : { value: true };
         if (!shareSupport.value) {
           throw new Error('Sharing files is not supported on this device.');
         }
@@ -374,9 +379,11 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
           }
         : credential
     );
-    await persistRecords(nextRecords);
+    // Show the detail screen right away, then save the usage count.
+    setCredentials(nextRecords);
     setSelectedItem(nextRecords.find((credential) => credential.id === item.id) || item);
     setView('detail');
+    await persistRecords(nextRecords);
   };
 
   const saveCredential = async (event) => {
@@ -640,6 +647,11 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   };
 
   // Encrypted Import/Export Handlers (SV-016)
+  const handleImportPreview = useCallback(
+    (importedRecords) => buildImportDiff(importedRecords, credentials),
+    [credentials]
+  );
+
   const handleMergedImport = async (importedRecords, backupPassword = '') => {
     const recordsById = new Map(credentials.map((item) => [item.id, item]));
     const importedIds = [];
@@ -652,8 +664,6 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
         attachments: Array.isArray(item.attachments) ? item.attachments : [],
       };
 
-      const handleImportPreview = (importedRecords) =>
-        buildImportDiff(importedRecords, credentials);
       const existing = recordsById.get(normalized.id);
 
       if (!existing) {
@@ -767,7 +777,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     const setupBack = async () => {
       try {
         listener = await CapacitorApp.addListener('backButton', () => {
-          if (view === 'detail' || view === 'form' || view === 'totp' || view === 'audit' || view === 'settings') {
+          if (view === 'detail' || view === 'add' || view === 'totp' || view === 'audit' || view === 'settings') {
             setView('home');
           } else {
             CapacitorApp.minimizeApp();
@@ -872,7 +882,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   }, [view, selectedItem?.id, selectedItem?.totpSecret]);
 
   const filteredCredentials = useMemo(() => {
-    const q = debouncedSearchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const filtered = credentials.filter((item) => {
       if (vaultSection === 'active' && (item.isArchived || item.isTrashed)) return false;
       if (vaultSection === 'archive' && (!item.isArchived || item.isTrashed)) return false;
@@ -924,7 +934,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       }
       return getCreatedTs(b) - getCreatedTs(a);
     });
-  }, [credentials, debouncedSearchQuery, sortBy, selectedCategory, vaultSection, filterFavorites, filterHasAttachments, filterWeakPassword]);
+  }, [credentials, deferredSearchQuery, sortBy, selectedCategory, vaultSection, filterFavorites, filterHasAttachments, filterWeakPassword]);
 
   const visibleCredentials = useMemo(
     () => filteredCredentials.slice(0, visibleLimit),
@@ -1184,71 +1194,73 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             )}
           </div>
         ) : (
-          visibleCredentials.map(item => (
-            <div
-              key={item.id}
-              onClick={() => {
-                if (selectionMode) toggleSelection(item.id);
-                else {
-                  openCredential(item);
-                }
-              }}
-              className="p-4 bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer flex items-center gap-4"
-            >
-              {selectionMode && (
-                <input
-                  type="checkbox"
-                  checked={selectedIds.has(item.id)}
-                  onChange={() => toggleSelection(item.id)}
-                  onClick={(e) => e.stopPropagation()}
-                  className="h-4 w-4 shrink-0 accent-[#D6BA82]"
-                  aria-label={`Select ${item.title}`}
-                />
-              )}
-              {filteredCredentials.length > visibleCredentials.length && (
-                <button
-                  type="button"
-                  onClick={() => setVisibleLimit((limit) => limit + 50)}
-                  className="w-full rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-600"
+          <>
+            {visibleCredentials.map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => {
+                    if (selectionMode) toggleSelection(item.id);
+                    else {
+                      openCredential(item);
+                    }
+                  }}
+                  className="p-4 bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer flex items-center gap-4"
                 >
-                  Show more ({filteredCredentials.length - visibleCredentials.length} remaining)
-                </button>
-              )}
-              <div className="w-10 h-10 rounded-full bg-indigo-50 flex items-center justify-center text-[var(--koshak-gold-500)]">
-                <Key size={20} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <h3 className="font-semibold text-slate-900 truncate">{item.title}</h3>
-                <p className="text-xs text-slate-500 truncate">{item.username || item.email}</p>
-                <div className="flex flex-wrap items-center gap-1 mt-1">
-                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                    {item.category || 'Personal'}
-                  </span>
-                  {item.totpSecret && (
-                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
-                      2FA
-                    </span>
+                  {selectionMode && (
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(item.id)}
+                      onChange={() => toggleSelection(item.id)}
+                      onClick={(e) => e.stopPropagation()}
+                      className="h-4 w-4 shrink-0 accent-[#D6BA82]"
+                      aria-label={`Select ${item.title}`}
+                    />
                   )}
-                  {Array.isArray(item.tags) && item.tags.slice(0, 2).map((tag) => (
-                    <span key={tag} className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 text-[var(--koshak-gold-500)]">
-                      #{tag}
-                    </span>
-                  ))}
+                  <div className="w-10 h-10 rounded-full bg-indigo-50 flex items-center justify-center text-[var(--koshak-gold-500)]">
+                    <Key size={20} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-semibold text-slate-900 truncate">{item.title}</h3>
+                    <p className="text-xs text-slate-500 truncate">{item.username || item.email}</p>
+                    <div className="flex flex-wrap items-center gap-1 mt-1">
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                        {item.category || 'Personal'}
+                      </span>
+                      {item.totpSecret && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                          2FA
+                        </span>
+                      )}
+                      {Array.isArray(item.tags) && item.tags.slice(0, 2).map((tag) => (
+                        <span key={tag} className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 text-[var(--koshak-gold-500)]">
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  {item.attachments?.length > 0 && (
+                    <Paperclip size={14} className="text-slate-400" />
+                  )}
+                  <button
+                    type="button"
+                    aria-label={item.isFavorite ? `Unfavorite ${item.title}` : `Favorite ${item.title}`}
+                    onClick={(e) => toggleFavorite(item.id, e)}
+                    className={`p-1.5 rounded-full transition-colors ${item.isFavorite ? 'text-amber-500 bg-amber-50' : 'text-slate-300 hover:text-amber-400'}`}
+                  >
+                    <Star size={16} className={item.isFavorite ? 'fill-amber-400' : ''} />
+                  </button>
                 </div>
-              </div>
-              {item.attachments?.length > 0 && (
-                <Paperclip size={14} className="text-slate-400" />
-              )}
+            ))}
+            {filteredCredentials.length > visibleCredentials.length && (
               <button
                 type="button"
-                aria-label={item.isFavorite ? `Unfavorite ${item.title}` : `Favorite ${item.title}`}
-                onClick={(e) => toggleFavorite(item.id, e)}
-                className={`p-1.5 rounded-full transition-colors ${item.isFavorite ? 'text-amber-500 bg-amber-50' : 'text-slate-300 hover:text-amber-400'}`}
+                onClick={() => setVisibleLimit((limit) => limit + 50)}
+                className="w-full rounded-xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-600"
               >
-                <Star size={16} className={item.isFavorite ? 'fill-amber-400' : ''} />
+                Show more ({filteredCredentials.length - visibleCredentials.length} remaining)
               </button>
-            </div>
-          ))
+            )}
+          </>
         )}
       </main>
 
@@ -1826,8 +1838,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               )}
             </div>
           ))}
-        </main>
-        {renderBottomNav()}
+      </main>
+
+      {renderBottomNav()}
       </div>
     );
   };
@@ -1881,42 +1894,6 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                     </p>
                   </div>
 
-                  <form onSubmit={handleChangeMasterPassword} className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-3 shadow-sm">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Change Master Password
-                    </p>
-                    <input
-                      type="password"
-                      value={currentMasterPassword}
-                      onChange={(e) => setCurrentMasterPassword(e.target.value)}
-                      placeholder="Current Master Password"
-                      autoComplete="current-password"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#B39256]"
-                    />
-                    <input
-                      type="password"
-                      value={newMasterPassword}
-                      onChange={(e) => setNewMasterPassword(e.target.value)}
-                      placeholder="New Master Password"
-                      autoComplete="new-password"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#B39256]"
-                    />
-                    <input
-                      type="password"
-                      value={confirmNewMasterPassword}
-                      onChange={(e) => setConfirmNewMasterPassword(e.target.value)}
-                      placeholder="Confirm new Master Password"
-                      autoComplete="new-password"
-                      className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#B39256]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={passwordRotationBusy}
-                      className="w-full rounded-xl bg-[#0E1726] px-3 py-2.5 text-xs font-bold text-[#EFE0B9] disabled:opacity-60"
-                    >
-                      {passwordRotationBusy ? 'Rotating encryption key...' : 'Change Master Password'}
-                    </button>
-                  </form>
                   <button
                     type="button"
                     onClick={toggleBiometricPref}
@@ -1971,6 +1948,43 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                   </select>
                 </div>
               </div>
+
+              <form onSubmit={handleChangeMasterPassword} className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-3 shadow-sm">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Change Master Password
+                </p>
+                <input
+                  type="password"
+                  value={currentMasterPassword}
+                  onChange={(e) => setCurrentMasterPassword(e.target.value)}
+                  placeholder="Current Master Password"
+                  autoComplete="current-password"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#B39256]"
+                />
+                <input
+                  type="password"
+                  value={newMasterPassword}
+                  onChange={(e) => setNewMasterPassword(e.target.value)}
+                  placeholder="New Master Password"
+                  autoComplete="new-password"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#B39256]"
+                />
+                <input
+                  type="password"
+                  value={confirmNewMasterPassword}
+                  onChange={(e) => setConfirmNewMasterPassword(e.target.value)}
+                  placeholder="Confirm new Master Password"
+                  autoComplete="new-password"
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-[#B39256]"
+                />
+                <button
+                  type="submit"
+                  disabled={passwordRotationBusy}
+                  className="w-full rounded-xl bg-[#0E1726] px-3 py-2.5 text-xs font-bold text-[#EFE0B9] disabled:opacity-60"
+                >
+                  {passwordRotationBusy ? 'Rotating encryption key...' : 'Change Master Password'}
+                </button>
+              </form>
 
               <PasskeyPanel />
 
@@ -2155,20 +2169,6 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               )}
               {view === 'audit' && renderAudit()}
               {view === 'settings' && renderSettings()}
-              {backupModalMode && (
-                <Suspense fallback={<p className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B14]/75 text-xs text-white">Loading backup tools...</p>}>
-                  <BackupModal
-                    mode={backupModalMode}
-                    records={credentials}
-                    kdfIterations={kdfIterations}
-                    onImportRecords={handleMergedImport}
-                    onPreviewImport={handleImportPreview}
-                    onClose={() => setBackupModalMode(null)}
-                    onExternalActivityChange={setIsExternalActivity}
-                    onBackupCompleted={handleBackupCompleted}
-                  />
-                </Suspense>
-              )}
               {googleDriveModalMode && (
                 <Suspense fallback={<p className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B14]/75 text-xs text-white">Loading Google Drive...</p>}>
                   <GoogleDriveModal
@@ -2179,7 +2179,6 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                     onPreviewImport={handleImportPreview}
                     onClose={() => setGoogleDriveModalMode(null)}
                     onExternalActivityChange={setIsExternalActivity}
-                    onBackupCompleted={handleBackupCompleted}
                     onBackupCompleted={handleBackupCompleted}
                   />
                 </Suspense>
@@ -2195,6 +2194,20 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                 </Suspense>
               )}
             </>
+          )}
+          {backupModalMode && (
+            <Suspense fallback={<p className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B14]/75 text-xs text-white">Loading backup tools...</p>}>
+              <BackupModal
+                mode={backupModalMode}
+                records={credentials}
+                kdfIterations={kdfIterations}
+                onImportRecords={handleMergedImport}
+                onPreviewImport={handleImportPreview}
+                onClose={() => setBackupModalMode(null)}
+                onExternalActivityChange={setIsExternalActivity}
+                onBackupCompleted={handleBackupCompleted}
+              />
+            </Suspense>
           )}
         </div>
       </div>

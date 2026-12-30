@@ -37,11 +37,11 @@ const BackupModal = ({
   }, [exportedBackup]);
 
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isNativePlatform() || typeof Share?.canShare !== 'function') return;
     let active = true;
     Share.canShare()
       .then((result) => {
-        if (active) setNativeCanShare(Boolean(result.value));
+        if (active) setNativeCanShare(Boolean(result?.value));
       })
       .catch(() => {
         if (active) setNativeCanShare(false);

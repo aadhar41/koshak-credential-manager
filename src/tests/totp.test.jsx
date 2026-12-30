@@ -1,4 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { within } from '@testing-library/react';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { generateTotpCode, parseTotpSecret, isValidBase32Secret, formatTotpCode } from '../services/crypto/totp';
 import App from '../App';
@@ -58,7 +59,7 @@ describe('Koshak TOTP Authenticator (SV-021)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('GitHub 2FA')).toBeInTheDocument();
-      expect(screen.getByText('2FA')).toBeInTheDocument();
+      expect(screen.getAllByText('2FA').length).toBeGreaterThanOrEqual(2);
     });
 
     fireEvent.click(screen.getByText('GitHub 2FA'));
