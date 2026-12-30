@@ -24,7 +24,9 @@ class AutofillService : AutofillService() {
             nodes.add(node)
             for (i in 0 until node.childCount) node.getChildAt(i)?.let(::collect)
         }
-        for (i in 0 until structure.windowNodeCount) collect(structure.getWindowNodeAt(i).rootView)
+        for (i in 0 until structure.windowNodeCount) {
+            structure.getWindowNodeAt(i)?.rootViewNode?.let(::collect)
+        }
 
         val usernameNode = nodes.firstOrNull {
             it.autofillHints?.any { hint -> hint.contains("username", true) || hint.contains("email", true) } == true
