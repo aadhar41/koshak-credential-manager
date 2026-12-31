@@ -15,13 +15,14 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { Capacitor, registerPlugin } from '@capacitor/core';
-import { Plus, Search, Shield, Key, Mail, User, FileText, Paperclip, Eye, EyeOff, Trash2, ChevronLeft, Save, X, Lock, Download, Upload, Copy, Check, Pencil, Star, Tag, Archive, RotateCcw, SlidersHorizontal, KeyRound, ShieldAlert, ShieldCheck, Fingerprint, Unlock, Settings } from 'lucide-react';
+import { Plus, Search, Key, Mail, User, FileText, Paperclip, Eye, EyeOff, Trash2, ChevronLeft, Save, X, Lock, Download, Upload, Copy, Check, Pencil, Star, Tag, Archive, RotateCcw, SlidersHorizontal, KeyRound, ShieldAlert, ShieldCheck, Settings } from 'lucide-react';
 import VaultGate from './components/VaultGate';
 import BackupModal from './components/BackupModal';
 import PasskeyPanel from './components/PasskeyPanel';
 import { useAutoLock, DEFAULT_AUTO_LOCK_MS } from './hooks/useAutoLock';
 import { copySensitiveText } from './utils/clipboard';
 import { buildImportDiff } from './utils/importDiff';
+import { normalizeTag } from './utils/tags';
 import {
   getVaultState,
   initializeNewVault,
@@ -67,7 +68,7 @@ const DEFAULT_CATEGORIES = [
   'Other',
 ];
 
-const cleanTag = (tag) => String(tag ?? '').trim().replace(/^#+/, '');
+const cleanTag = (tag) => normalizeTag(tag);
 
 const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   const [vaultState, setVaultState] = useState(() => getVaultState());
@@ -767,9 +768,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     const setupBack = async () => {
       try {
         listener = await CapacitorApp.addListener('backButton', () => {
-          if (view === 'detail' || view === 'add') {
-            setView('home');
-          } else if (view === 'totp' || view === 'audit' || view === 'settings') {
+          if (view === 'detail' || view === 'add' || view === 'totp' || view === 'audit' || view === 'settings') {
             setView('home');
           } else {
             CapacitorApp.minimizeApp();
@@ -946,67 +945,92 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   };
 
   const renderHome = () => (
-    <div className="flex flex-col min-h-full bg-slate-50 pb-24">
+    <div className="flex flex-col min-h-full bg-slate-50 pb-28">
       <header className="p-5 pt-[calc(1.25rem+env(safe-area-inset-top))] bg-[#0E1726] text-white rounded-b-3xl shadow-md">
-        <div className="flex justify-between items-center gap-2 mb-4">
-          <div className="flex items-center gap-2 min-w-0">
-            <KoshakLogo size={32} />
-            <h1 className="text-lg font-bold tracking-tight text-[#EFE0B9] truncate">Koshak</h1>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
+        {selectionMode ? (
+          <div className="flex items-center justify-between gap-2 mb-4">
             <button
               type="button"
               onClick={() => {
-                setSelectionMode((current) => {
-                  const next = !current;
-                  if (!next) setSelectedIds(new Set());
-                  return next;
-                });
+                setSelectionMode(false);
+                setSelectedIds(new Set());
               }}
-              className="rounded-lg border border-white/25 px-2.5 py-1.5 text-[11px] font-bold text-[#EFE0B9] hover:bg-white/10"
+              className="rounded-lg border border-white/25 px-3 py-1.5 text-xs font-bold text-[#EFE0B9] hover:bg-white/10"
             >
-              {selectionMode ? 'Cancel' : 'Select'}
+              Cancel
             </button>
+            <span className="text-sm font-bold text-white">
+              {selectedIds.size} selected
+            </span>
             <button
               type="button"
-              aria-label="Open security audit"
-              onClick={() => setView('audit')}
-              className="p-2 text-slate-300 hover:bg-white/10 rounded-lg transition-colors relative"
-              title="Security Audit"
+              onClick={selectAllFiltered}
+              className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-bold text-[#EFE0B9] hover:bg-white/20"
             >
-              <ShieldAlert size={18} />
-              {(auditReport.weak.length > 0 || auditReport.reused.length > 0) && (
-                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0E1726]" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => setBackupModalMode('export')}
-              className="p-2 text-slate-300 hover:bg-white/10 rounded-lg transition-colors"
-              title="Export Encrypted Backup"
-            >
-              <Download size={18} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setBackupModalMode('import')}
-              className="p-2 text-slate-300 hover:bg-white/10 rounded-lg transition-colors"
-              title="Import Backup"
-            >
-              <Upload size={18} />
-            </button>
-            <button
-              type="button"
-              onClick={lockVault}
-              title="Lock Vault"
-              className="px-2.5 py-1.5 rounded-full text-xs font-semibold bg-[#EFE0B9] text-[#0E1726] hover:bg-[#D6BA82] transition-colors flex items-center gap-1"
-            >
-              <Lock size={12} />
-              <span>Lock</span>
+              {filteredCredentials.length > 0 &&
+              filteredCredentials.every((item) => selectedIds.has(item.id))
+                ? 'Clear all'
+                : 'Select all'}
             </button>
           </div>
-        </div>
+        ) : (
+          <div className="flex justify-between items-center gap-2 mb-4">
+            <div className="flex items-center gap-2 min-w-0">
+              <KoshakLogo size={32} />
+              <h1 className="text-lg font-bold tracking-tight text-[#EFE0B9] truncate">Koshak</h1>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectionMode(true);
+                  setSelectedIds(new Set());
+                }}
+                className="rounded-lg border border-white/25 px-2.5 py-1.5 text-[11px] font-bold text-[#EFE0B9] hover:bg-white/10"
+              >
+                Select
+              </button>
+              <button
+                type="button"
+                aria-label="Open security audit"
+                onClick={() => setView('audit')}
+                className="p-2 text-slate-300 hover:bg-white/10 rounded-lg transition-colors relative"
+                title="Security Audit"
+              >
+                <ShieldAlert size={18} />
+                {(auditReport.weak.length > 0 || auditReport.reused.length > 0) && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0E1726]" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBackupModalMode('export')}
+                className="p-2 text-slate-300 hover:bg-white/10 rounded-lg transition-colors"
+                title="Export Encrypted Backup"
+              >
+                <Download size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setBackupModalMode('import')}
+                className="p-2 text-slate-300 hover:bg-white/10 rounded-lg transition-colors"
+                title="Import Backup"
+              >
+                <Upload size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={lockVault}
+                title="Lock Vault"
+                className="px-2.5 py-1.5 rounded-full text-xs font-semibold bg-[#EFE0B9] text-[#0E1726] hover:bg-[#D6BA82] transition-colors flex items-center gap-1"
+              >
+                <Lock size={12} />
+                <span>Lock</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2 shadow-sm mb-3">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Backup Reminder</p>
@@ -1026,7 +1050,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
 
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
             <input
               type="text"
               placeholder="Search credentials, tags..."
@@ -1152,12 +1176,12 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
 
         {selectionMode && filteredCredentials.length > 0 && (
           <div
-            className="fixed left-3 right-3 z-40 mx-auto max-w-md rounded-2xl bg-[#0E1726] px-4 py-3 text-white shadow-xl"
-            style={{ bottom: 'calc(76px + env(safe-area-inset-bottom, 16px))' }}
+            className="fixed left-3 right-3 z-40 mx-auto max-w-md rounded-2xl bg-[#0E1726] px-4 py-3 text-white shadow-xl border border-[#D6BA82]/30"
+            style={{ bottom: 'calc(84px + env(safe-area-inset-bottom, 16px))' }}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold">{selectedIds.size} selected</span>
-              <div className="flex gap-1.5">
+              <span className="text-xs font-bold shrink-0">{selectedIds.size} selected</span>
+              <div className="flex gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={selectAllFiltered}
