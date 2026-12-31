@@ -39,15 +39,12 @@ const TotpQrScanner = lazy(() => import('./components/TotpQrScanner'));
 const AutofillBridge = registerPlugin('AutofillBridge');
 
 const DEFAULT_CATEGORIES = [
-  // Original Categories
   'Personal',
   'Banking',
   'Work',
   'Social',
   'Government',
   'Shopping',
-
-  // Expanded Life & Service Categories
   'Entertainment',
   'Utilities',
   'Health',
@@ -60,8 +57,6 @@ const DEFAULT_CATEGORIES = [
   'Insurance',
   'Automotive',
   'Subscriptions',
-
-  // Technical & Data-Specific Categories
   'Payment Cards',
   'Identity & IDs',
   'Wi-Fi & Network',
@@ -69,11 +64,12 @@ const DEFAULT_CATEGORIES = [
   'Developer & API Keys',
   'Passkeys & 2FA',
   'Secure Notes',
-  'Other'
+  'Other',
 ];
 
+const cleanTag = (tag) => String(tag ?? '').trim().replace(/^#+/, '');
+
 const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
-  // Keep the live DEK in memory; an opt-in biometric copy is stored in the OS vault.
   const [vaultState, setVaultState] = useState(() => getVaultState());
   const [dek, setDek] = useState(null);
   const [credentials, setCredentials] = useState([]);
@@ -127,17 +123,19 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
 
   const saveQueueRef = useRef(Promise.resolve());
 
-  // Form State
   const [formData, setFormData] = useState({
     title: '',
     username: '',
     email: '',
     password: '',
     notes: '',
-    attachments: []
+    attachments: [],
+    category: 'Personal',
+    tags: '',
+    totpSecret: '',
+    isFavorite: false,
   });
 
-  // Unlock / Initialize / Migrate Handlers
   const handleInitializeVault = async (masterPassword) => {
     const result = await initializeNewVault(masterPassword, [], kdfIterations);
     setDek(result.dek);
@@ -173,6 +171,8 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     setDek(null);
     setCredentials([]);
     setSelectedItem(null);
+    setSelectionMode(false);
+    setSelectedIds(new Set());
     setShowPassword({});
     setSearchQuery('');
     resetForm();
@@ -193,7 +193,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     suspendBackgroundLock: isExternalActivity,
   });
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (!isExternalActivity) return undefined;
     const resumeLock = () => {
       setTimeout(() => setIsExternalActivity(false), 800);
@@ -236,7 +236,6 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
 
   const persistRecords = async (nextRecords) => {
     if (!dek) return false;
-    // Run writes one at a time so an older save cannot overwrite a newer one.
     const write = saveQueueRef.current.then(() => saveVaultRecords(nextRecords, dek));
     saveQueueRef.current = write.catch(() => {});
     await write;
@@ -247,17 +246,15 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     return true;
   };
 
-  // Handle Form Input
   const handleInputChange = (e) => {
     const { name, value } = e.target;
     setSaveError('');
-    setFormData(prev => ({ ...prev, [name]: value }));
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  // Handle File Uploads
   const handleFileUpload = (e) => {
     const files = Array.from(e.target.files);
-    files.forEach(file => {
+    files.forEach((file) => {
       const reader = new FileReader();
       reader.onload = (event) => {
         const newAttachment = {
@@ -265,11 +262,11 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
           size: (file.size / 1024).toFixed(1) + ' KB',
           type: file.type,
           id: Math.random().toString(36).substr(2, 9),
-          url: event.target.result
+          url: event.target.result,
         };
-        setFormData(prev => ({
+        setFormData((prev) => ({
           ...prev,
-          attachments: [...prev.attachments, newAttachment]
+          attachments: [...prev.attachments, newAttachment],
         }));
       };
       reader.readAsDataURL(file);
@@ -295,7 +292,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
           directory: Directory.Cache,
         });
         const shareSupport =
-        typeof Share?.canShare === 'function' ? await Share.canShare() : { value: true };
+          typeof Share?.canShare === 'function' ? await Share.canShare() : { value: true };
         if (!shareSupport.value) {
           throw new Error('Sharing files is not supported on this device.');
         }
@@ -329,13 +326,12 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   };
 
   const removeAttachment = (id) => {
-    setFormData(prev => ({
+    setFormData((prev) => ({
       ...prev,
-      attachments: prev.attachments.filter(a => a.id !== id)
+      attachments: prev.attachments.filter((a) => a.id !== id),
     }));
   };
 
-  // CRUD Operations
   const startEditCredential = (item) => {
     setSaveError('');
     setEditingId(item.id);
@@ -348,7 +344,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       attachments: Array.isArray(item.attachments) ? item.attachments : [],
       isFavorite: Boolean(item.isFavorite),
       category: item.category || 'Personal',
-      tags: Array.isArray(item.tags) ? item.tags.join(', ') : (item.tags || ''),
+      tags: Array.isArray(item.tags) ? item.tags.map(cleanTag).filter(Boolean).join(', ') : (item.tags || ''),
       totpSecret: item.totpSecret || '',
     });
     setView('add');
@@ -379,7 +375,6 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
           }
         : credential
     );
-    // Show the detail screen right away, then save the usage count.
     setCredentials(nextRecords);
     setSelectedItem(nextRecords.find((credential) => credential.id === item.id) || item);
     setView('detail');
@@ -389,9 +384,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   const saveCredential = async (event) => {
     event.preventDefault();
 
-    if (credentialSaving) {
-      return;
-    }
+    if (credentialSaving) return;
 
     if (!formData.title?.trim()) {
       setSaveError('Please enter a title before saving.');
@@ -412,12 +405,15 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     try {
       const now = Date.now();
       const formattedDate = new Date(now).toLocaleDateString();
-      const normalizedTags = Array.isArray(formData.tags)
-        ? formData.tags
-        : String(formData.tags || '')
-            .split(',')
-            .map((tag) => tag.trim().replace(/^#/, ''))
-            .filter(Boolean);
+      const normalizedTags = Array.from(
+        new Set(
+          (Array.isArray(formData.tags)
+            ? formData.tags
+            : String(formData.tags || '').split(','))
+            .map(cleanTag)
+            .filter(Boolean)
+        )
+      );
       const entryCategory = formData.category || 'Personal';
       const normalizedTotp = parseTotpSecret(formData.totpSecret || '');
 
@@ -437,9 +433,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             : item
         );
         const saved = await persistRecords(nextRecords);
-        if (!saved) {
-          throw new Error('The credential could not be saved to the vault.');
-        }
+        if (!saved) throw new Error('The credential could not be saved to the vault.');
         const updated = nextRecords.find((item) => item.id === editingId) || null;
         setSelectedItem(updated);
         resetForm();
@@ -462,9 +456,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       };
 
       const saved = await persistRecords([newEntry, ...credentials]);
-      if (!saved) {
-        throw new Error('The credential could not be saved to the vault.');
-      }
+      if (!saved) throw new Error('The credential could not be saved to the vault.');
       setSearchQuery('');
       resetForm();
       setView('home');
@@ -483,7 +475,6 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     const target = credentials.find((c) => c.id === id);
     if (!target) return;
     const now = Date.now();
-    // If already in Trash, permanently purge it; otherwise soft-delete to Trash
     if (target.isTrashed) {
       await persistRecords(credentials.filter((c) => c.id !== id));
     } else {
@@ -641,12 +632,10 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     });
   };
 
-  // Toggles
   const togglePasswordVisibility = (id) => {
-    setShowPassword(prev => ({ ...prev, [id]: !prev[id] }));
+    setShowPassword((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
-  // Encrypted Import/Export Handlers (SV-016)
   const handleImportPreview = useCallback(
     (importedRecords) => buildImportDiff(importedRecords, credentials),
     [credentials]
@@ -662,6 +651,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
         id: item.id ?? Date.now() + index,
         createdAt: item.createdAt || new Date().toLocaleDateString(),
         attachments: Array.isArray(item.attachments) ? item.attachments : [],
+        tags: Array.isArray(item.tags) ? item.tags.map(cleanTag).filter(Boolean) : [],
       };
 
       const existing = recordsById.get(normalized.id);
@@ -772,12 +762,14 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     }
   };
 
-  React.useEffect(() => {
+  useEffect(() => {
     let listener;
     const setupBack = async () => {
       try {
         listener = await CapacitorApp.addListener('backButton', () => {
-          if (view === 'detail' || view === 'add' || view === 'totp' || view === 'audit' || view === 'settings') {
+          if (view === 'detail' || view === 'add') {
+            setView('home');
+          } else if (view === 'totp' || view === 'audit' || view === 'settings') {
             setView('home');
           } else {
             CapacitorApp.minimizeApp();
@@ -800,9 +792,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
 
     try {
       if (next) {
-        if (!dek) {
-          throw new Error('Unlock the vault before enabling biometric access.');
-        }
+        if (!dek) throw new Error('Unlock the vault before enabling biometric access.');
         if (!(await isBiometricAvailable())) {
           throw new Error('Biometric authentication is not available on this device.');
         }
@@ -902,7 +892,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
         if (!isWeak) return false;
       }
       if (!q) return true;
-      const tagText = Array.isArray(item.tags) ? item.tags.join(' ') : String(item.tags || '');
+      const tagText = Array.isArray(item.tags) ? item.tags.map(cleanTag).join(' ') : cleanTag(item.tags);
       return (
         (item.title || '').toLowerCase().includes(q) ||
         (item.username || '').toLowerCase().includes(q) ||
@@ -955,24 +945,26 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     setFilterWeakPassword(false);
   };
 
-  // Views
   const renderHome = () => (
-    <div className="flex flex-col h-full bg-slate-50">
-      <header className="p-6 pt-[calc(1.5rem+env(safe-area-inset-top))] bg-[#0E1726] text-white rounded-b-3xl shadow-md border-b-0">
-        <div className="flex justify-between items-center mb-4">
-          <div className="flex items-center gap-2 text-[var(--koshak-gold-500)]">
-            <KoshakLogo size={34} />
-            <h1 className="text-xl font-bold tracking-tight text-[#EFE0B9]">Koshak</h1>
+    <div className="flex flex-col min-h-full bg-slate-50 pb-24">
+      <header className="p-5 pt-[calc(1.25rem+env(safe-area-inset-top))] bg-[#0E1726] text-white rounded-b-3xl shadow-md">
+        <div className="flex justify-between items-center gap-2 mb-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <KoshakLogo size={32} />
+            <h1 className="text-lg font-bold tracking-tight text-[#EFE0B9] truncate">Koshak</h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => {
-                setSelectionMode((current) => !current);
-                setSelectedIds(new Set());
+                setSelectionMode((current) => {
+                  const next = !current;
+                  if (!next) setSelectedIds(new Set());
+                  return next;
+                });
               }}
-              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-600"
+              className="rounded-lg border border-white/25 px-2.5 py-1.5 text-[11px] font-bold text-[#EFE0B9] hover:bg-white/10"
             >
               {selectionMode ? 'Cancel' : 'Select'}
             </button>
@@ -980,32 +972,35 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               type="button"
               aria-label="Open security audit"
               onClick={() => setView('audit')}
-              className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors relative"
+              className="p-2 text-slate-300 hover:bg-white/10 rounded-lg transition-colors relative"
               title="Security Audit"
             >
-              <ShieldAlert size={20} />
+              <ShieldAlert size={18} />
               {(auditReport.weak.length > 0 || auditReport.reused.length > 0) && (
-                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-red-500 ring-2 ring-white" />
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0E1726]" />
               )}
             </button>
             <button
+              type="button"
               onClick={() => setBackupModalMode('export')}
-              className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors"
+              className="p-2 text-slate-300 hover:bg-white/10 rounded-lg transition-colors"
               title="Export Encrypted Backup"
             >
-              <Download size={20} />
+              <Download size={18} />
             </button>
             <button
+              type="button"
               onClick={() => setBackupModalMode('import')}
-              className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg transition-colors"
+              className="p-2 text-slate-300 hover:bg-white/10 rounded-lg transition-colors"
               title="Import Backup"
             >
-              <Upload size={20} />
+              <Upload size={18} />
             </button>
             <button
+              type="button"
               onClick={lockVault}
               title="Lock Vault"
-              className="px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition-colors flex items-center gap-1.5"
+              className="px-2.5 py-1.5 rounded-full text-xs font-semibold bg-[#EFE0B9] text-[#0E1726] hover:bg-[#D6BA82] transition-colors flex items-center gap-1"
             >
               <Lock size={12} />
               <span>Lock</span>
@@ -1013,14 +1008,18 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2 shadow-sm">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Backup Reminder</p>
-          <p className="text-xs text-slate-600">
+        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-2 shadow-sm mb-3">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Backup Reminder</p>
+          <p className="text-xs text-slate-700">
             {lastBackupTs
               ? `Last encrypted backup: ${new Date(lastBackupTs).toLocaleString()}`
               : 'No encrypted backup recorded yet.'}
           </p>
-          <button type="button" onClick={() => setBackupModalMode('export')} className="w-full rounded-xl bg-[#0E1726] px-3 py-2.5 text-xs font-bold text-[#EFE0B9]">
+          <button
+            type="button"
+            onClick={() => setBackupModalMode('export')}
+            className="w-full rounded-xl bg-[#0E1726] px-3 py-2.5 text-xs font-bold text-[#EFE0B9]"
+          >
             Export a fresh backup
           </button>
         </div>
@@ -1031,7 +1030,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             <input
               type="text"
               placeholder="Search credentials, tags..."
-              className="w-full pl-10 pr-4 py-2 bg-slate-100 border-none rounded-xl focus:ring-2 focus:ring-indigo-500 transition-all outline-none text-sm"
+              className="w-full pl-10 pr-4 py-2 bg-white text-slate-900 placeholder:text-slate-500 rounded-xl focus:ring-2 focus:ring-[#D6BA82] transition-all outline-none text-sm"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -1042,25 +1041,26 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             onClick={() => setShowFilters((v) => !v)}
             className={`p-2 rounded-xl border transition-colors relative ${
               showFilters || activeFilterCount > 0
-                ? 'bg-indigo-50 border-indigo-200 text-[var(--koshak-gold-500)]'
-                : 'bg-slate-100 border-transparent text-slate-600 hover:bg-slate-200'
+                ? 'bg-[#EFE0B9] border-[#D6BA82] text-[#0E1726]'
+                : 'bg-white/10 border-white/15 text-white hover:bg-white/20'
             }`}
           >
             <SlidersHorizontal size={18} />
             {activeFilterCount > 0 && (
-              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full koshak-gold-btn text-[10px] font-bold flex items-center justify-center">
+              <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-400 text-[#0E1726] text-[10px] font-bold flex items-center justify-center">
                 {activeFilterCount}
               </span>
             )}
           </button>
         </div>
+
         {showFilters && (
           <div className="flex flex-wrap items-center gap-2 pt-3">
             <button
               type="button"
               onClick={() => setFilterFavorites((v) => !v)}
               className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
-                filterFavorites ? 'bg-amber-500 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                filterFavorites ? 'bg-amber-400 text-[#0E1726]' : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
             >
               Favorites Only
@@ -1069,7 +1069,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               type="button"
               onClick={() => setFilterHasAttachments((v) => !v)}
               className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
-                filterHasAttachments ? 'koshak-gold-btn' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                filterHasAttachments ? 'bg-amber-400 text-[#0E1726]' : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
             >
               Has Attachments
@@ -1078,7 +1078,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               type="button"
               onClick={() => setFilterWeakPassword((v) => !v)}
               className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
-                filterWeakPassword ? 'bg-red-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                filterWeakPassword ? 'bg-red-600 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
             >
               Weak Passwords
@@ -1087,7 +1087,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               <button
                 type="button"
                 onClick={clearAllFilters}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-slate-500 hover:text-slate-800"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-slate-300 hover:text-white"
               >
                 <X size={12} />
                 Clear Filters
@@ -1095,7 +1095,8 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             )}
           </div>
         )}
-        <div className="flex gap-2 overflow-x-auto no-scrollbar pt-3 pb-1 no-scrollbar">
+
+        <div className="flex gap-2 overflow-x-auto no-scrollbar pt-3 pb-1 pr-4">
           {['All', ...DEFAULT_CATEGORIES].map((cat) => (
             <button
               key={cat}
@@ -1103,8 +1104,8 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               onClick={() => setSelectedCategory(cat)}
               className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                 selectedCategory === cat
-                  ? 'koshak-gold-btn shadow-sm'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'bg-[#D6BA82] text-[#0E1726] shadow-sm'
+                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
               }`}
             >
               {cat}
@@ -1128,17 +1129,17 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
         </div>
       </section>
 
-      <main className="flex-1 overflow-y-auto no-scrollbar p-4 space-y-3">
+      <main className="flex-1 p-4 space-y-3">
         {credentials.length > 0 && (
           <div className="flex items-center justify-between px-1">
-            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+            <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
               {filteredCredentials.length} {filteredCredentials.length === 1 ? 'Item' : 'Items'}
             </span>
             <select
               aria-label="Sort credentials"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value)}
-              className="text-xs font-semibold text-slate-600 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-indigo-500"
+              className="text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 outline-none focus:ring-2 focus:ring-[#D6BA82]"
             >
               <option value="favorites">Favorites First</option>
               <option value="frequent">Mostly Used</option>
@@ -1148,30 +1149,80 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             </select>
           </div>
         )}
-        {selectionMode && (
-          <div className="fixed left-3 right-3 z-40 mx-auto max-w-md rounded-2xl bg-[#0E1726] px-4 py-3 text-white shadow-xl" style={{ bottom: 'calc(76px + env(safe-area-inset-bottom, 16px))' }}>
+
+        {selectionMode && filteredCredentials.length > 0 && (
+          <div
+            className="fixed left-3 right-3 z-40 mx-auto max-w-md rounded-2xl bg-[#0E1726] px-4 py-3 text-white shadow-xl"
+            style={{ bottom: 'calc(76px + env(safe-area-inset-bottom, 16px))' }}
+          >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold">{selectedIds.size} selected</span>
               <div className="flex gap-1.5">
-                <button type="button" onClick={selectAllFiltered} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-[10px] font-bold">
+                <button
+                  type="button"
+                  onClick={selectAllFiltered}
+                  className="rounded-lg bg-white/10 px-2.5 py-1.5 text-[10px] font-bold"
+                >
                   {filteredCredentials.every((item) => selectedIds.has(item.id)) ? 'Clear all' : 'Select all'}
                 </button>
                 {vaultSection === 'active' && (
                   <>
-                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('archive')} className="rounded-lg bg-[#D6BA82] px-2.5 py-1.5 text-[10px] font-bold text-[#0E1726] disabled:opacity-40">Archive</button>
-                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('trash')} className="rounded-lg bg-red-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40">Trash</button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => bulkUpdateSelected('archive')}
+                      className="rounded-lg bg-[#D6BA82] px-2.5 py-1.5 text-[10px] font-bold text-[#0E1726] disabled:opacity-40"
+                    >
+                      Archive
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => bulkUpdateSelected('trash')}
+                      className="rounded-lg bg-red-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40"
+                    >
+                      Trash
+                    </button>
                   </>
                 )}
                 {vaultSection === 'archive' && (
                   <>
-                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('unarchive')} className="rounded-lg bg-[#D6BA82] px-2.5 py-1.5 text-[10px] font-bold text-[#0E1726] disabled:opacity-40">Unarchive</button>
-                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('trash')} className="rounded-lg bg-red-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40">Trash</button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => bulkUpdateSelected('unarchive')}
+                      className="rounded-lg bg-[#D6BA82] px-2.5 py-1.5 text-[10px] font-bold text-[#0E1726] disabled:opacity-40"
+                    >
+                      Unarchive
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => bulkUpdateSelected('trash')}
+                      className="rounded-lg bg-red-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40"
+                    >
+                      Trash
+                    </button>
                   </>
                 )}
                 {vaultSection === 'trash' && (
                   <>
-                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('restore')} className="rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40">Restore</button>
-                    <button type="button" disabled={bulkBusy || selectedIds.size === 0} onClick={() => bulkUpdateSelected('purge')} className="rounded-lg bg-red-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40">Delete</button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => bulkUpdateSelected('restore')}
+                      className="rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40"
+                    >
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy || selectedIds.size === 0}
+                      onClick={() => bulkUpdateSelected('purge')}
+                      className="rounded-lg bg-red-500 px-2.5 py-1.5 text-[10px] font-bold text-white disabled:opacity-40"
+                    >
+                      Delete
+                    </button>
                   </>
                 )}
               </div>
@@ -1187,7 +1238,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               <button
                 type="button"
                 onClick={clearAllFilters}
-                className="mt-3 px-4 py-1.5 rounded-full text-xs font-semibold bg-indigo-50 text-[var(--koshak-gold-500)] hover:bg-indigo-100"
+                className="mt-3 px-4 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-[#0E1726] hover:bg-amber-100"
               >
                 Clear Filters
               </button>
@@ -1196,60 +1247,65 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
         ) : (
           <>
             {visibleCredentials.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() => {
-                    if (selectionMode) toggleSelection(item.id);
-                    else {
-                      openCredential(item);
-                    }
-                  }}
-                  className="p-4 bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer flex items-center gap-4"
-                >
-                  {selectionMode && (
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.has(item.id)}
-                      onChange={() => toggleSelection(item.id)}
-                      onClick={(e) => e.stopPropagation()}
-                      className="h-4 w-4 shrink-0 accent-[#D6BA82]"
-                      aria-label={`Select ${item.title}`}
-                    />
-                  )}
-                  <div className="w-10 h-10 rounded-full bg-indigo-50 flex items-center justify-center text-[var(--koshak-gold-500)]">
-                    <Key size={20} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="font-semibold text-slate-900 truncate">{item.title}</h3>
-                    <p className="text-xs text-slate-500 truncate">{item.username || item.email}</p>
-                    <div className="flex flex-wrap items-center gap-1 mt-1">
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
-                        {item.category || 'Personal'}
-                      </span>
-                      {item.totpSecret && (
-                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
-                          2FA
-                        </span>
-                      )}
-                      {Array.isArray(item.tags) && item.tags.slice(0, 2).map((tag) => (
-                        <span key={tag} className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-indigo-50 text-[var(--koshak-gold-500)]">
-                          #{tag}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  {item.attachments?.length > 0 && (
-                    <Paperclip size={14} className="text-slate-400" />
-                  )}
-                  <button
-                    type="button"
-                    aria-label={item.isFavorite ? `Unfavorite ${item.title}` : `Favorite ${item.title}`}
-                    onClick={(e) => toggleFavorite(item.id, e)}
-                    className={`p-1.5 rounded-full transition-colors ${item.isFavorite ? 'text-amber-500 bg-amber-50' : 'text-slate-300 hover:text-amber-400'}`}
-                  >
-                    <Star size={16} className={item.isFavorite ? 'fill-amber-400' : ''} />
-                  </button>
+              <div
+                key={item.id}
+                onClick={() => {
+                  if (selectionMode) toggleSelection(item.id);
+                  else openCredential(item);
+                }}
+                className="p-4 bg-white rounded-2xl border border-slate-100 shadow-sm hover:shadow-md transition-shadow cursor-pointer flex items-center gap-4"
+              >
+                {selectionMode && (
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(item.id)}
+                    onChange={() => toggleSelection(item.id)}
+                    onClick={(e) => e.stopPropagation()}
+                    className="h-4 w-4 shrink-0 accent-[#D6BA82]"
+                    aria-label={`Select ${item.title}`}
+                  />
+                )}
+                <div className="w-10 h-10 rounded-full bg-amber-50 flex items-center justify-center text-[#B39256]">
+                  <Key size={20} />
                 </div>
+                <div className="flex-1 min-w-0">
+                  <h3 className="font-semibold text-slate-900 truncate">{item.title}</h3>
+                  <p className="text-xs text-slate-500 truncate">{item.username || item.email}</p>
+                  <div className="flex flex-wrap items-center gap-1 mt-1">
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">
+                      {item.category || 'Personal'}
+                    </span>
+                    {item.totpSecret && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
+                        2FA
+                      </span>
+                    )}
+                    {Array.isArray(item.tags) &&
+                      item.tags.slice(0, 2).map((tag) => {
+                        const label = cleanTag(tag);
+                        return label ? (
+                          <span
+                            key={label}
+                            className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-[#8C6D34]"
+                          >
+                            #{label}
+                          </span>
+                        ) : null;
+                      })}
+                  </div>
+                </div>
+                {item.attachments?.length > 0 && <Paperclip size={14} className="text-slate-400" />}
+                <button
+                  type="button"
+                  aria-label={item.isFavorite ? `Unfavorite ${item.title}` : `Favorite ${item.title}`}
+                  onClick={(e) => toggleFavorite(item.id, e)}
+                  className={`p-1.5 rounded-full transition-colors ${
+                    item.isFavorite ? 'text-amber-500 bg-amber-50' : 'text-slate-300 hover:text-amber-400'
+                  }`}
+                >
+                  <Star size={16} className={item.isFavorite ? 'fill-amber-400' : ''} />
+                </button>
+              </div>
             ))}
             {filteredCredentials.length > visibleCredentials.length && (
               <button
@@ -1264,15 +1320,19 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
         )}
       </main>
 
-      {renderBottomNav()}
-      <button
-        type="button"
-        aria-label="Add credential"
-        onClick={() => { resetForm(); setView('add'); }}
-        className="fixed bottom-[calc(4rem+env(safe-area-inset-bottom))] right-6 w-14 h-14 koshak-gold-btn rounded-full shadow-lg flex items-center justify-center hover:bg-indigo-700 transition-colors active:scale-95 z-50 ring-4 ring-white"
-      >
-        <Plus size={28} />
-      </button>
+      {!selectionMode && vaultSection === 'active' && (
+        <button
+          type="button"
+          aria-label="Add credential"
+          onClick={() => {
+            resetForm();
+            setView('add');
+          }}
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] right-6 w-14 h-14 koshak-gold-btn rounded-full shadow-lg flex items-center justify-center transition-transform active:scale-95 z-40 ring-4 ring-white"
+        >
+          <Plus size={28} />
+        </button>
+      )}
     </div>
   );
 
@@ -1281,7 +1341,10 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white px-4 pb-3 pt-[calc(1rem+env(safe-area-inset-top))]">
         <button
           type="button"
-          onClick={() => { resetForm(); setView(selectedItem && editingId ? 'detail' : 'home'); }}
+          onClick={() => {
+            resetForm();
+            setView(selectedItem && editingId ? 'detail' : 'home');
+          }}
           aria-label="Back to vault"
           className="rounded-full p-2 text-slate-600 transition-colors hover:bg-slate-100"
         >
@@ -1296,234 +1359,245 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       </header>
 
       <form aria-label="Credential details" onSubmit={saveCredential} className="flex min-h-0 flex-1 flex-col">
-      <main className="min-h-0 flex-1 overflow-y-auto no-scrollbar px-5 pb-5 pt-4">
-        <div className="space-y-4">
-          <div className="space-y-1">
-            <label htmlFor="credential-title" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-              Title <span className="text-red-600">*</span>
-            </label>
-            <input
-              id="credential-title"
-              name="title"
-              value={formData.title}
-              onChange={handleInputChange}
-              aria-required="true"
-              autoComplete="off"
-              className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-900 outline-none transition focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
-              placeholder="e.g. Google Account, Netflix"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <main className="min-h-0 flex-1 overflow-y-auto no-scrollbar px-5 pb-5 pt-4">
+          <div className="space-y-4">
             <div className="space-y-1">
-              <label htmlFor="credential-category" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                Category
-              </label>
-              <select
-                id="credential-category"
-                name="category"
-                value={formData.category || 'Personal'}
-                onChange={handleInputChange}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
-              >
-                {DEFAULT_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
-                  <option key={cat} value={cat}>{cat}</option>
-                ))}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="credential-tags" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                Tags
+              <label htmlFor="credential-title" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Title <span className="text-red-600">*</span>
               </label>
               <input
-                id="credential-tags"
-                name="tags"
-                value={Array.isArray(formData.tags) ? formData.tags.join(', ') : (formData.tags || '')}
+                id="credential-title"
+                name="title"
+                value={formData.title}
                 onChange={handleInputChange}
-                placeholder="e.g. upi, 2fa"
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                aria-required="true"
+                autoComplete="off"
+                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-900 outline-none transition focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                placeholder="e.g. Google Account, Netflix"
               />
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label htmlFor="credential-username" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                Username
-              </label>
-              <div className="relative">
-                <User className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <input
-                  id="credential-username"
-                  name="username"
-                  value={formData.username}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="credential-category" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  Category
+                </label>
+                <select
+                  id="credential-category"
+                  name="category"
+                  value={formData.category || 'Personal'}
                   onChange={handleInputChange}
-                  autoComplete="username"
-                  className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                >
+                  {DEFAULT_CATEGORIES.filter((c) => c !== 'All').map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="credential-tags" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  Tags
+                </label>
+                <input
+                  id="credential-tags"
+                  name="tags"
+                  value={Array.isArray(formData.tags) ? formData.tags.join(', ') : formData.tags || ''}
+                  onChange={handleInputChange}
+                  placeholder="e.g. upi, 2fa"
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
                 />
               </div>
             </div>
-            <div className="space-y-1">
-              <label htmlFor="credential-email" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-                Email
-              </label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-                <input
-                  id="credential-email"
-                  name="email"
-                  type="email"
-                  value={formData.email}
-                  onChange={handleInputChange}
-                  autoComplete="email"
-                  className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
-                />
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label htmlFor="credential-username" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  Username
+                </label>
+                <div className="relative">
+                  <User className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                  <input
+                    id="credential-username"
+                    name="username"
+                    value={formData.username}
+                    onChange={handleInputChange}
+                    autoComplete="username"
+                    className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="credential-email" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                  Email
+                </label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                  <input
+                    id="credential-email"
+                    name="email"
+                    type="email"
+                    value={formData.email}
+                    onChange={handleInputChange}
+                    autoComplete="email"
+                    className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                  />
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="space-y-1">
-            <label htmlFor="credential-password" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-              Password
-            </label>
-            <div className="relative">
-              <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-              <input
-                id="credential-password"
-                name="password"
-                type={showPassword['new'] ? 'text' : 'password'}
-                value={formData.password}
-                onChange={handleInputChange}
-                autoComplete="new-password"
-                className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-12 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
-              />
+            <div className="space-y-1">
+              <label htmlFor="credential-password" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Password
+              </label>
+              <div className="relative">
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                <input
+                  id="credential-password"
+                  name="password"
+                  type={showPassword['new'] ? 'text' : 'password'}
+                  value={formData.password}
+                  onChange={handleInputChange}
+                  autoComplete="new-password"
+                  className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-12 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                />
+                <button
+                  type="button"
+                  aria-label={showPassword['new'] ? 'Hide credential password' : 'Show credential password'}
+                  onClick={() => togglePasswordVisibility('new')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#0E1726]"
+                >
+                  {showPassword['new'] ? <EyeOff size={18} /> : <Eye size={18} />}
+                </button>
+              </div>
               <button
                 type="button"
-                aria-label={showPassword['new'] ? 'Hide credential password' : 'Show credential password'}
-                onClick={() => togglePasswordVisibility('new')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-[#0E1726]"
+                onClick={() => setShowPasswordGenerator((current) => !current)}
+                className="mt-2 text-[11px] font-bold text-[#0E1726] hover:text-[#B39256]"
               >
-                {showPassword['new'] ? <EyeOff size={18} /> : <Eye size={18} />}
+                {showPasswordGenerator ? 'Hide password generator' : 'Generate a secure password'}
+              </button>
+              {showPasswordGenerator && (
+                <Suspense fallback={<p className="text-xs text-slate-400">Loading generator...</p>}>
+                  <PasswordGeneratorPanel
+                    currentPassword={formData.password}
+                    onApplyPassword={(password) => setFormData((prev) => ({ ...prev, password }))}
+                  />
+                </Suspense>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="credential-totp" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                2FA / TOTP Secret <span className="normal-case tracking-normal text-slate-400">(optional)</span>
+              </label>
+              <div className="relative">
+                <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
+                <input
+                  id="credential-totp"
+                  name="totpSecret"
+                  value={formData.totpSecret || ''}
+                  onChange={handleInputChange}
+                  placeholder="Base32 key or otpauth://totp/..."
+                  autoComplete="off"
+                  className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 font-mono text-sm text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                />
+              </div>
+              {formData.totpSecret && !isValidBase32Secret(formData.totpSecret) && (
+                <p className="text-[11px] text-amber-600 font-medium">
+                  Enter a valid Base32 secret or otpauth://totp URI.
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowQrScanner(true)}
+                className="mt-2 text-[11px] font-bold text-[#0E1726] hover:text-[#B39256]"
+              >
+                Scan TOTP QR
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowPasswordGenerator((current) => !current)}
-              className="mt-2 text-[11px] font-bold text-[#0E1726] hover:text-[#B39256]"
-            >
-              {showPasswordGenerator ? 'Hide password generator' : 'Generate a secure password'}
-            </button>
-            {showPasswordGenerator && (
-              <Suspense fallback={<p className="text-xs text-slate-400">Loading generator...</p>}>
-                <PasswordGeneratorPanel
-                  currentPassword={formData.password}
-                  onApplyPassword={(password) =>
-                    setFormData((prev) => ({ ...prev, password }))
-                  }
-                />
-              </Suspense>
-            )}
-          </div>
 
-          <div className="space-y-1">
-            <label htmlFor="credential-totp" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-              2FA / TOTP Secret <span className="normal-case tracking-normal text-slate-400">(optional)</span>
-            </label>
-            <div className="relative">
-              <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-              <input
-                id="credential-totp"
-                name="totpSecret"
-                value={formData.totpSecret || ''}
+            <div className="space-y-1">
+              <label htmlFor="credential-notes" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+                Secure notes
+              </label>
+              <textarea
+                id="credential-notes"
+                name="notes"
+                value={formData.notes}
                 onChange={handleInputChange}
-                placeholder="Base32 key or otpauth://totp/..."
-                autoComplete="off"
-                className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 font-mono text-sm text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                className="min-h-24 w-full resize-y rounded-xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
+                placeholder="Recovery codes, security questions..."
               />
             </div>
-            {formData.totpSecret && !isValidBase32Secret(formData.totpSecret) && (
-              <p className="text-[11px] text-amber-600 font-medium">Enter a valid Base32 secret or otpauth://totp URI.</p>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowQrScanner(true)}
-              className="mt-2 text-[11px] font-bold text-[#0E1726] hover:text-[#B39256]"
-            >
-              Scan TOTP QR
-            </button>
-          </div>
 
-          <div className="space-y-1">
-            <label htmlFor="credential-notes" className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-              Secure notes
-            </label>
-            <textarea
-              id="credential-notes"
-              name="notes"
-              value={formData.notes}
-              onChange={handleInputChange}
-              className="min-h-24 w-full resize-y rounded-xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-900 outline-none focus:border-[#B39256] focus:ring-2 focus:ring-[#D6BA82]/30"
-              placeholder="Recovery codes, security questions..."
-            />
-          </div>
-
-          <div className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Attachments</p>
-            <div className="flex flex-col gap-3">
-              {formData.attachments.map(file => (
-                <div key={file.id} className="group relative px-4 py-3 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <Paperclip size={16} className="text-indigo-500" />
-                    <span className="text-sm text-indigo-700 font-medium truncate max-w-[200px]">{file.name}</span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${file.name}`}
-                    onClick={() => removeAttachment(file.id)}
-                    className="p-1 text-indigo-300 hover:text-red-500 rounded-lg hover:bg-red-50 transition-colors"
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-slate-600">Attachments</p>
+              <div className="flex flex-col gap-3">
+                {formData.attachments.map((file) => (
+                  <div
+                    key={file.id}
+                    className="group relative px-4 py-3 bg-indigo-50 border border-indigo-100 rounded-xl flex items-center justify-between"
                   >
-                    <X size={18} />
-                  </button>
-                </div>
-              ))}
-              <label onPointerDown={() => setIsExternalActivity(true)} onClick={() => setIsExternalActivity(true)} className="mt-2 flex cursor-pointer items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-300 bg-white px-4 py-4 text-slate-500 transition-colors hover:border-[#B39256] hover:text-[#0E1726]">
-                <Plus size={20} />
-                <span className="text-sm font-semibold">Upload File</span>
-                <input
-                  type="file"
-                  multiple
-                  className="hidden"
+                    <div className="flex items-center gap-3">
+                      <Paperclip size={16} className="text-indigo-500" />
+                      <span className="text-sm text-indigo-700 font-medium truncate max-w-[200px]">
+                        {file.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${file.name}`}
+                      onClick={() => removeAttachment(file.id)}
+                      className="p-1 text-indigo-300 hover:text-red-500 rounded-lg hover:bg-red-50 transition-colors"
+                    >
+                      <X size={18} />
+                    </button>
+                  </div>
+                ))}
+                <label
+                  onPointerDown={() => setIsExternalActivity(true)}
                   onClick={() => setIsExternalActivity(true)}
-                  onChange={(e) => {
-                    handleFileUpload(e);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
+                  className="mt-2 flex cursor-pointer items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-300 bg-white px-4 py-4 text-slate-500 transition-colors hover:border-[#B39256] hover:text-[#0E1726]"
+                >
+                  <Plus size={20} />
+                  <span className="text-sm font-semibold">Upload File</span>
+                  <input
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onClick={() => setIsExternalActivity(true)}
+                    onChange={(e) => {
+                      handleFileUpload(e);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
             </div>
           </div>
-        </div>
-      </main>
+        </main>
 
-      <div className="shrink-0 border-t border-slate-200 bg-white px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">
-        {saveError && (
-          <p role="alert" className="mb-2 text-center text-xs font-medium text-red-700">
-            {saveError}
-          </p>
-        )}
-        <button
-          type="submit"
-          disabled={credentialSaving}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0E1726] py-3.5 font-bold text-[#EFE0B9] shadow-md transition-transform active:scale-[0.99] disabled:cursor-wait disabled:opacity-60"
-        >
-          <Save size={20} />
-          {credentialSaving
-            ? 'Saving securely...'
-            : editingId !== null
-              ? 'Update Credential'
-              : 'Save Credential'}
-        </button>
-      </div>
+        <div className="shrink-0 border-t border-slate-200 bg-white px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-3">
+          {saveError && (
+            <p role="alert" className="mb-2 text-center text-xs font-medium text-red-700">
+              {saveError}
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={credentialSaving}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#0E1726] py-3.5 font-bold text-[#EFE0B9] shadow-md transition-transform active:scale-[0.99] disabled:cursor-wait disabled:opacity-60"
+          >
+            <Save size={20} />
+            {credentialSaving
+              ? 'Saving securely...'
+              : editingId !== null
+                ? 'Update Credential'
+                : 'Save Credential'}
+          </button>
+        </div>
       </form>
     </div>
   );
@@ -1542,7 +1616,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             type="button"
             aria-label={selectedItem.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
             onClick={() => toggleFavorite(selectedItem.id)}
-            className={`p-2 rounded-full transition-colors ${selectedItem.isFavorite ? 'text-amber-500 bg-amber-50' : 'text-slate-400 hover:bg-slate-100'}`}
+            className={`p-2 rounded-full transition-colors ${
+              selectedItem.isFavorite ? 'text-amber-500 bg-amber-50' : 'text-slate-400 hover:bg-slate-100'
+            }`}
           >
             <Star size={20} className={selectedItem.isFavorite ? 'fill-amber-400' : ''} />
           </button>
@@ -1551,7 +1627,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               type="button"
               aria-label={selectedItem.isArchived ? 'Unarchive credential' : 'Archive credential'}
               onClick={() => toggleArchiveCredential(selectedItem.id)}
-              className={`p-2 rounded-full transition-colors ${selectedItem.isArchived ? 'text-[var(--koshak-gold-500)] bg-indigo-50' : 'text-slate-500 hover:bg-slate-100'}`}
+              className={`p-2 rounded-full transition-colors ${
+                selectedItem.isArchived ? 'text-[#B39256] bg-amber-50' : 'text-slate-500 hover:bg-slate-100'
+              }`}
             >
               <Archive size={20} />
             </button>
@@ -1570,7 +1648,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               type="button"
               aria-label="Edit credential"
               onClick={() => startEditCredential(selectedItem)}
-              className="p-2 text-[var(--koshak-gold-500)] hover:bg-indigo-50 rounded-full"
+              className="p-2 text-[#B39256] hover:bg-amber-50 rounded-full"
             >
               <Pencil size={20} />
             </button>
@@ -1598,7 +1676,11 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                 {totpCode ? formatTotpCode(totpCode) : '--- ---'}
               </p>
               <p className="text-[11px] text-slate-400 mt-1">Refreshes in {totpRemaining}s</p>
-              {totpError && <p role="alert" className="mt-1 text-[11px] text-red-300">{totpError}</p>}
+              {totpError && (
+                <p role="alert" className="mt-1 text-[11px] text-red-300">
+                  {totpError}
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -1627,7 +1709,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                       type="button"
                       aria-label="Copy username"
                       onClick={() => handleCopyField('username', selectedItem.username)}
-                      className="p-1.5 text-slate-400 hover:text-[var(--koshak-gold-500)] rounded-lg"
+                      className="p-1.5 text-slate-400 hover:text-[#B39256] rounded-lg"
                     >
                       {copiedField === 'username' ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
                     </button>
@@ -1649,7 +1731,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                       type="button"
                       aria-label="Copy email"
                       onClick={() => handleCopyField('email', selectedItem.email)}
-                      className="p-1.5 text-slate-400 hover:text-[var(--koshak-gold-500)] rounded-lg"
+                      className="p-1.5 text-slate-400 hover:text-[#B39256] rounded-lg"
                     >
                       {copiedField === 'email' ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
                     </button>
@@ -1672,7 +1754,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                     <button
                       type="button"
                       onClick={() => togglePasswordVisibility(selectedItem.id)}
-                      className="text-[var(--koshak-gold-500)] text-xs font-bold"
+                      className="text-[#B39256] text-xs font-bold"
                     >
                       {showPassword[selectedItem.id] ? 'HIDE' : 'SHOW'}
                     </button>
@@ -1680,7 +1762,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                       type="button"
                       aria-label="Copy password"
                       onClick={() => handleCopyField('password', selectedItem.password)}
-                      className="p-1.5 text-slate-400 hover:text-[var(--koshak-gold-500)] rounded-lg"
+                      className="p-1.5 text-slate-400 hover:text-[#B39256] rounded-lg"
                     >
                       {copiedField === 'password' ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
                     </button>
@@ -1696,12 +1778,19 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             <span className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-700">
               {selectedItem.category || 'Personal'}
             </span>
-            {Array.isArray(selectedItem.tags) && selectedItem.tags.map((tag) => (
-              <span key={tag} className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-indigo-50 text-[var(--koshak-gold-500)]">
-                <Tag size={11} />
-                {tag}
-              </span>
-            ))}
+            {Array.isArray(selectedItem.tags) &&
+              selectedItem.tags.map((tag) => {
+                const label = cleanTag(tag);
+                return label ? (
+                  <span
+                    key={label}
+                    className="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-[#8C6D34]"
+                  >
+                    <Tag size={11} />
+                    {label}
+                  </span>
+                ) : null;
+              })}
           </div>
         )}
 
@@ -1722,10 +1811,13 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Secure Attachments</p>
             </div>
             <div className="grid grid-cols-1 gap-2">
-              {selectedItem.attachments.map(file => (
-                <div key={file.id} className="p-3 border border-slate-100 rounded-xl flex items-center justify-between hover:bg-slate-50 transition-colors">
+              {selectedItem.attachments.map((file) => (
+                <div
+                  key={file.id}
+                  className="p-3 border border-slate-100 rounded-xl flex items-center justify-between hover:bg-slate-50 transition-colors"
+                >
                   <div className="flex items-center gap-3">
-                    <div className="p-2 bg-indigo-50 text-[var(--koshak-gold-500)] rounded-lg">
+                    <div className="p-2 bg-amber-50 text-[#B39256] rounded-lg">
                       <FileText size={16} />
                     </div>
                     <div>
@@ -1734,8 +1826,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => downloadFile(file)}
-                    className="p-2 text-[var(--koshak-gold-500)] hover:bg-indigo-50 rounded-lg"
+                    className="p-2 text-[#B39256] hover:bg-amber-50 rounded-lg"
                   >
                     <Download size={16} />
                   </button>
@@ -1747,7 +1840,9 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
 
         <p className="text-center text-[10px] text-slate-400 font-medium">
           Added on {selectedItem.createdAt}
-          {selectedItem.updatedAt && selectedItem.updatedAt !== selectedItem.createdAt ? ` • Updated on ${selectedItem.updatedAt}` : ''}
+          {selectedItem.updatedAt && selectedItem.updatedAt !== selectedItem.createdAt
+            ? ` • Updated on ${selectedItem.updatedAt}`
+            : ''}
         </p>
       </main>
     </div>
@@ -1764,26 +1859,31 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     const sections = [
       { key: 'weak', title: 'Weak Passwords', items: auditReport.weak, badge: 'bg-red-50 text-red-700' },
       { key: 'reused', title: 'Reused Passwords', items: auditReport.reused, badge: 'bg-amber-50 text-amber-700' },
-      { key: 'missing2fa', title: 'Missing 2FA', items: auditReport.missing2fa, badge: 'bg-[var(--koshak-gold-100)] text-[var(--koshak-navy-900)]' },
+      {
+        key: 'missing2fa',
+        title: 'Missing 2FA',
+        items: auditReport.missing2fa,
+        badge: 'bg-[var(--koshak-gold-100)] text-[var(--koshak-navy-900)]',
+      },
       { key: 'aged', title: 'Aged >180 Days', items: auditReport.aged, badge: 'bg-slate-100 text-slate-700' },
     ];
 
     return (
-      <div className="flex flex-col h-full bg-slate-50">
-        <header className="p-4 pt-[calc(1rem+env(safe-area-inset-top))] bg-[#0E1726] text-white rounded-b-3xl shadow-md border-b-0 flex items-center gap-4 sticky top-0 z-10">
+      <div className="flex flex-col min-h-full bg-slate-50 pb-24">
+        <header className="p-4 pt-[calc(1rem+env(safe-area-inset-top))] bg-[#0E1726] text-white rounded-b-3xl shadow-md flex items-center gap-3 sticky top-0 z-10">
           <button
             type="button"
             aria-label="Back to vault"
             onClick={() => setView('home')}
-            className="p-2 hover:bg-slate-100 rounded-full text-slate-600"
+            className="p-2 hover:bg-white/10 rounded-full text-[#EFE0B9]"
           >
             <ChevronLeft />
           </button>
-          <h2 className="text-lg font-bold text-white">Security Audit</h2>
+          <h2 className="text-lg font-bold text-[#EFE0B9]">Security Audit</h2>
         </header>
 
-        <main className="flex-1 overflow-y-auto no-scrollbar p-5 space-y-5">
-          <div className="bg-[#0E1726] border border-[#D6BA82]/30 text-white rounded-2xl p-6 shadow-md shadow-sm flex items-center justify-between">
+        <main className="flex-1 p-5 space-y-5">
+          <div className="bg-[#0E1726] border border-[#D6BA82]/30 text-white rounded-2xl p-6 shadow-md flex items-center justify-between">
             <div>
               <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Vault Health Score</p>
               <p className={`text-4xl font-bold mt-1 ${scoreColor}`} data-testid="audit-score">
@@ -1797,7 +1897,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
           </div>
 
           <div className="grid grid-cols-3 gap-3">
-            {sections.map((s) => (
+            {sections.slice(0, 3).map((s) => (
               <div key={s.key} className="bg-white rounded-2xl p-3 border border-slate-100 text-center">
                 <p className="text-xl font-bold text-slate-900">{s.items.length}</p>
                 <p className="text-[10px] font-semibold text-slate-500 mt-0.5">{s.title}</p>
@@ -1831,16 +1931,14 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                         <p className="text-xs font-semibold text-slate-900 truncate">{item.title}</p>
                         <p className="text-[11px] text-slate-500 truncate">{item.username || item.email}</p>
                       </div>
-                      <span className="text-[11px] font-bold text-[var(--koshak-gold-500)] ml-2">Fix</span>
+                      <span className="text-[11px] font-bold text-[#B39256] ml-2">Fix</span>
                     </button>
                   ))}
                 </div>
               )}
             </div>
           ))}
-      </main>
-
-      {renderBottomNav()}
+        </main>
       </div>
     );
   };
@@ -1850,7 +1948,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     const trashedItems = credentials.filter((c) => c.isTrashed);
 
     return (
-      <div className="flex h-full min-h-0 flex-col bg-slate-50">
+      <div className="flex min-h-full flex-col bg-slate-50 pb-24">
         <header className="sticky top-0 z-10 rounded-b-3xl bg-[#0E1726] px-4 pb-4 pt-[calc(1.25rem+env(safe-area-inset-top))] text-white shadow-md">
           <h1 className="text-base font-bold text-[#EFE0B9] flex items-center gap-2 mb-3">
             <Settings size={18} className="text-[#D6BA82]" />
@@ -1867,9 +1965,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                 type="button"
                 onClick={() => setSettingsTab(tab.id)}
                 className={`py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                  settingsTab === tab.id
-                    ? 'bg-[#D6BA82] text-[#0E1726]'
-                    : 'text-slate-300 hover:text-white'
+                  settingsTab === tab.id ? 'bg-[#D6BA82] text-[#0E1726]' : 'text-slate-300 hover:text-white'
                 }`}
               >
                 {tab.label}
@@ -1878,7 +1974,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto no-scrollbar space-y-3.5 p-4 pb-4">
+        <div className="space-y-3.5 p-4">
           {settingsTab === 'general' && (
             <>
               <div className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-3.5 shadow-sm">
@@ -1949,7 +2045,10 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                 </div>
               </div>
 
-              <form onSubmit={handleChangeMasterPassword} className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-3 shadow-sm">
+              <form
+                onSubmit={handleChangeMasterPassword}
+                className="bg-white rounded-2xl p-4 border border-slate-200/80 space-y-3 shadow-sm"
+              >
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Change Master Password
                 </p>
@@ -2048,7 +2147,10 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => { setVaultSection('archive'); setView('home'); }}
+                      onClick={() => {
+                        setVaultSection('archive');
+                        setView('home');
+                      }}
                       className="px-3 py-1.5 rounded-xl bg-[#EFE0B9]/60 text-[#0E1726] text-xs font-bold flex items-center gap-1"
                     >
                       <RotateCcw size={12} />
@@ -2076,7 +2178,10 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => { setVaultSection('trash'); setView('home'); }}
+                      onClick={() => {
+                        setVaultSection('trash');
+                        setView('home');
+                      }}
                       className="px-3 py-1.5 rounded-xl bg-red-50 text-red-600 text-xs font-bold"
                     >
                       Manage
@@ -2087,25 +2192,75 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
             </div>
           )}
         </div>
-        {renderBottomNav()}
       </div>
     );
   };
 
   const renderBottomNav = () => {
     const navItems = [
-      { id: 'active', label: 'Vault', icon: ShieldCheck, count: sectionCounts.active, onClick: () => { setVaultSection('active'); setView('home'); }, active: view === 'home' && vaultSection === 'active' },
-      { id: 'archive', label: 'Archive', icon: Archive, count: sectionCounts.archive, onClick: () => { setVaultSection('archive'); setView('home'); }, active: view === 'home' && vaultSection === 'archive' },
-      { id: 'trash', label: 'Trash', icon: Trash2, count: sectionCounts.trash, onClick: () => { setVaultSection('trash'); setView('home'); }, active: view === 'home' && vaultSection === 'trash' },
-      { id: 'totp', label: '2FA', icon: KeyRound, count: protected2faCount, onClick: () => setView('totp'), active: view === 'totp' },
-      { id: 'audit', label: 'Audit', icon: ShieldAlert, count: auditReport.weak.length + auditReport.reused.length, onClick: () => setView('audit'), active: view === 'audit' },
-      { id: 'settings', label: 'Settings', icon: Settings, count: 0, onClick: () => setView('settings'), active: view === 'settings' },
+      {
+        id: 'active',
+        label: 'Vault',
+        icon: ShieldCheck,
+        count: sectionCounts.active,
+        onClick: () => {
+          setVaultSection('active');
+          setView('home');
+        },
+        active: view === 'home' && vaultSection === 'active',
+      },
+      {
+        id: 'archive',
+        label: 'Archive',
+        icon: Archive,
+        count: sectionCounts.archive,
+        onClick: () => {
+          setVaultSection('archive');
+          setView('home');
+        },
+        active: view === 'home' && vaultSection === 'archive',
+      },
+      {
+        id: 'trash',
+        label: 'Trash',
+        icon: Trash2,
+        count: sectionCounts.trash,
+        onClick: () => {
+          setVaultSection('trash');
+          setView('home');
+        },
+        active: view === 'home' && vaultSection === 'trash',
+      },
+      {
+        id: 'totp',
+        label: '2FA',
+        icon: KeyRound,
+        count: protected2faCount,
+        onClick: () => setView('totp'),
+        active: view === 'totp',
+      },
+      {
+        id: 'audit',
+        label: 'Audit',
+        icon: ShieldAlert,
+        count: auditReport.weak.length + auditReport.reused.length,
+        onClick: () => setView('audit'),
+        active: view === 'audit',
+      },
+      {
+        id: 'settings',
+        label: 'Settings',
+        icon: Settings,
+        count: 0,
+        onClick: () => setView('settings'),
+        active: view === 'settings',
+      },
     ];
 
     return (
       <nav
         aria-label="Primary navigation"
-        className="bg-white border-t border-slate-200 px-2 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] grid grid-cols-6 gap-1 sticky bottom-0 z-20"
+        className="bg-white border-t border-slate-200 px-2 py-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] grid grid-cols-6 gap-1 shrink-0 z-30"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -2116,9 +2271,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               onClick={item.onClick}
               aria-current={item.active ? 'page' : undefined}
               className={`flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors relative ${
-                item.active
-                  ? 'text-[#0E1726] bg-[#EFE0B9]/60 font-bold'
-                  : 'text-slate-400 hover:text-slate-600'
+                item.active ? 'text-[#0E1726] bg-[#EFE0B9]/60 font-bold' : 'text-slate-400 hover:text-slate-600'
               }`}
             >
               <div className="relative">
@@ -2135,42 +2288,53 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
     );
   };
 
+  const showBottomNav = ['home', 'totp', 'audit', 'settings'].includes(view);
+
   return (
     <div className="flex items-center justify-center min-h-screen bg-slate-900 p-0 sm:p-4">
       <div className="w-full max-w-md h-[100vh] sm:h-[800px] bg-white sm:rounded-[3rem] sm:border-[8px] border-slate-800 shadow-2xl relative overflow-hidden">
-        {/* Notch for mobile look */}
-        <div className="hidden sm:block absolute top-0 left-1/2 -translate-x-1/2 w-32 h-6 bg-slate-800 rounded-b-2xl z-20"></div>
+        <div className="hidden sm:block absolute top-0 left-1/2 -translate-x-1/2 w-32 h-6 bg-slate-800 rounded-b-2xl z-20" />
 
-        <div className="h-full">
+        <div className="h-full flex flex-col">
           {!dek ? (
-            <VaultGate
-              vaultState={vaultState}
-              biometricEnabled={biometricPref}
-              onInitialize={handleInitializeVault}
-              onMigrate={handleMigrateVault}
-              onUnlock={handleUnlockVault}
-              onBiometricUnlock={handleBiometricUnlock}
-              onImportBackup={() => setBackupModalMode('import')}
-            />
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <VaultGate
+                vaultState={vaultState}
+                biometricEnabled={biometricPref}
+                onInitialize={handleInitializeVault}
+                onMigrate={handleMigrateVault}
+                onUnlock={handleUnlockVault}
+                onBiometricUnlock={handleBiometricUnlock}
+                onImportBackup={() => setBackupModalMode('import')}
+              />
+            </div>
           ) : (
             <>
-              {view === 'home' && renderHome()}
-              {view === 'add' && renderAdd()}
-              {view === 'detail' && renderDetail()}
-              {view === 'totp' && (
-                <Suspense fallback={<p className="p-6 text-center text-xs text-slate-400">Loading authenticator...</p>}>
-                  <TotpScreen
-                    credentials={credentials}
-                    onOpenCredential={(item) => {
-                      openCredential(item);
-                    }}
-                  />
-                </Suspense>
-              )}
-              {view === 'audit' && renderAudit()}
-              {view === 'settings' && renderSettings()}
+              <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar">
+                {view === 'home' && renderHome()}
+                {view === 'add' && renderAdd()}
+                {view === 'detail' && (selectedItem ? renderDetail() : null)}
+                {view === 'totp' && (
+                  <Suspense fallback={<p className="p-6 text-center text-xs text-slate-400">Loading authenticator...</p>}>
+                    <TotpScreen
+                      credentials={credentials}
+                      onOpenCredential={(item) => openCredential(item)}
+                    />
+                  </Suspense>
+                )}
+                {view === 'audit' && renderAudit()}
+                {view === 'settings' && renderSettings()}
+              </div>
+              {showBottomNav && renderBottomNav()}
+
               {googleDriveModalMode && (
-                <Suspense fallback={<p className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B14]/75 text-xs text-white">Loading Google Drive...</p>}>
+                <Suspense
+                  fallback={
+                    <p className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B14]/75 text-xs text-white">
+                      Loading Google Drive...
+                    </p>
+                  }
+                >
                   <GoogleDriveModal
                     mode={googleDriveModalMode}
                     records={credentials}
@@ -2183,20 +2347,26 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                   />
                 </Suspense>
               )}
+
               {showQrScanner && (
                 <Suspense fallback={null}>
                   <TotpQrScanner
-                    onDetected={(secret) =>
-                      setFormData((prev) => ({ ...prev, totpSecret: secret }))
-                    }
+                    onDetected={(secret) => setFormData((prev) => ({ ...prev, totpSecret: secret }))}
                     onClose={() => setShowQrScanner(false)}
                   />
                 </Suspense>
               )}
             </>
           )}
+
           {backupModalMode && (
-            <Suspense fallback={<p className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B14]/75 text-xs text-white">Loading backup tools...</p>}>
+            <Suspense
+              fallback={
+                <p className="fixed inset-0 z-50 flex items-center justify-center bg-[#060B14]/75 text-xs text-white">
+                  Loading backup tools...
+                </p>
+              }
+            >
               <BackupModal
                 mode={backupModalMode}
                 records={credentials}

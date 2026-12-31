@@ -30,3 +30,4 @@ yarn-error.log*
 *.swo
 *.keystore
 keystore.b64.txt
+android/koshak-release.keystore.bak

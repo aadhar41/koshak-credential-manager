@@ -25,7 +25,8 @@ describe('Koshak Attachment Upload & Credential Viewing', () => {
 
     // Open New Credential view
     const buttons = screen.getAllByRole('button');
-    const addFab = buttons[buttons.length - 1];
+    const addFab = screen.getByRole('button', { name: 'Add credential' });
+    // const addFab = buttons[buttons.length - 1];
     fireEvent.click(addFab);
 
     await waitFor(() => {
