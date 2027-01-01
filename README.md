@@ -1,116 +1,103 @@
 # Koshak Credential Manager
 
-![Version](https://img.shields.io/badge/version-1.0.0-orange)
-![Android](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)
-![React](https://img.shields.io/badge/react-18.2.0-61DAFB?logo=react&logoColor=white)
+![Version](https://img.shields.io/badge/version-1.0.0-orange) ![Android](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white) ![React](https://img.shields.io/badge/react-18.2.0-61DAFB?logo=react&logoColor=white) ![Capacitor](https://img.shields.io/badge/capacitor-8-119EFF?logo=capacitor&logoColor=white)
 
-Koshak is a mobile-first credential manager built with React and packaged for Android using Apache Capacitor. It provides a local interface for creating, searching, viewing, exporting, importing, and managing credential records and file attachments.
-
-> [!WARNING]
-> This version does not yet implement production-grade credential encryption. Credential data is currently stored in browser `localStorage` as plain JSON. The README description, UI labels, and README features should not be interpreted as proof that AES-256-GCM, Argon2, MFA, biometrics, or backend encryption are implemented.
-
-
-## Mockup
-![Mockup](https://sites.google.com/d/1BA8Md3YLcnK3z_he3yyVXHXt_8ZVgJ_q/p/13UQx0aPVC2CtpKiHFiRuPVL3sFi5Qx33/edit)
-
+Koshak is a local-first credential and 2FA authenticator manager built with React and packaged for Android using Apache Capacitor. It supports encrypted vault storage, TOTP code generation, local security auditing, FIDO2/passkey second-factor enrollment UI, optional biometric unlock, encrypted `.koshak` backups, and Google Drive backup/restore workflows.
 
 ## Table of Contents
 
-- [Current Project Status](#current-project-status)
-- [Implemented Features](#implemented-features)
-- [Android Screenshots](#android-screenshots)
-- [Technology Stack](#technology-stack)
-- [Android Architecture](#android-architecture)
-- [Project Structure](#project-structure)
-- [Prerequisites](#prerequisites)
-- [Installation](#installation)
-- [Running the Web App](#running-the-web-app)
-- [Building the Android APK](#building-the-android-apk)
-- [Available npm Scripts](#available-npm-scripts)
-- [Data Storage](#data-storage)
-- [Import and Export](#import-and-export)
-- [Security Status](#security-status)
-- [Roadmap](#roadmap)
-- [Testing](#testing)
-- [Troubleshooting](#troubleshooting)
-- [Contributing](#contributing)
-- [License](#license)
+* [Current Project Status](#current-project-status)
+* [Implemented Features](#implemented-features)
+* [App Screenshots](#app-screenshots)
+* [Technology Stack](#technology-stack)
+* [Android Architecture](#android-architecture)
+* [Project Structure](#project-structure)
+* [Prerequisites](#prerequisites)
+* [Installation](#installation)
+* [Running the Web App](#running-the-web-app)
+* [Building and Signing the Android APK](#building-and-signing-the-android-apk)
+* [Available npm Scripts](#available-npm-scripts)
+* [Storage, Backup, and Security](#storage-backup-and-security)
+* [Testing](#testing)
+* [Troubleshooting](#troubleshooting)
+* [Contributing](#contributing)
+* [License](#license)
 
 ## Current Project Status
 
 | Area | Status |
 | :--- | :--- |
-| React web interface | Implemented |
-| Android packaging with Capacitor | Implemented |
-| Credential create, search, view, and delete | Implemented |
-| Password show/hide control | Implemented |
-| Local persistence with `localStorage` | Implemented |
-| File attachment upload, display, and download | Implemented |
-| JSON backup export and import | Implemented |
-| GitHub Actions debug APK build | Implemented |
-| Automated tests | Not implemented |
-| Credential encryption | Planned |
-| Master password and key derivation | Planned |
-| Biometrics and auto-fill | Planned |
-| Backend database synchronization | Planned |
+| React web interface & mobile shell | Implemented |
+| Android packaging with Capacitor 8 | Implemented |
+| Master-password vault gate & PBKDF2 / AES-256-GCM flow | Implemented |
+| Credential CRUD, favorites, archive, and recoverable trash | Implemented |
+| Search, category chips, and multi-criteria filters | Implemented |
+| TOTP / 2FA code generation & QR scanning | Implemented |
+| Local security audit (weak, reused, missing 2FA, aged) | Implemented |
+| Biometric unlock & passkey/FIDO2 enrollment UI | Implemented |
+| Encrypted `.koshak` JSON export/import & diff preview | Implemented |
+| Google Drive encrypted backup upload & restore | Implemented |
+| Automated Vitest suite | Implemented |
+| GitHub Actions signed release APK & verification | Implemented |
+| Remote backend sync | Not in scope (local-first) |
 
 ## Implemented Features
 
-### Credential Management
+### Vault & Credential Management
 
-- Add a credential with title, username, email, password, and notes.
-- Store an optional Base32 TOTP secret or authenticator URI and generate a live code.
-- Search credentials by title, username, or email.
-- Open a credential detail view.
-- Delete credentials.
-- Temporarily reveal or hide a password.
+* Master-password initialization, unlock, migration, auto-lock, and password rotation.
+* Create, edit, favorite, archive, soft-delete to Trash, restore, and permanently purge credentials.
+* Categories, tag normalization, search, sorting, and filters (favorites, attachments, weak passwords).
+* File attachments stored with credentials and shareable/downloadable on device.
 
-### Persistence and Attachments
+### 2FA & Security Audit
 
-- Load saved credentials from `localStorage` when the app starts.
-- Save credential changes to `localStorage`.
-- Upload one or more files to a credential.
-- Store uploaded file content as Base64 data URLs.
-- Download an attached file from the detail screen.
+* Live 6-digit TOTP authenticator codes inside credential details and the dedicated `2FA` tab.
+* Local security audit scoring vault health and flagging weak, reused, missing-2FA, and aged entries.
+* Optional biometric unlock and clipboard auto-clear timeouts.
 
-### Backup and Restore
+### Backup & Restore
 
-- Export credentials to a dated JSON file.
-- Use the browser Web Share API when available.
-- Fall back to a traditional download or clipboard copy.
-- Import credentials from a `.json` backup file.
-- Merge imported credentials with existing credentials after confirmation.
+* Encrypted `.koshak` backup export and diff-aware import with passphrase protection.
+* Google Drive backup upload and restore modals with safe-area and dismiss handling.
 
-### Mobile Interface
+## App Screenshots
 
-- Mobile-first responsive layout.
-- Android safe-area spacing.
-- Fixed credential creation button.
-- Three app views: list, add, and detail.
-- Floating mobile-style interface with Koshak branding.
+### Core Vault & Navigation
 
-## Android Screenshots
-
-| Credential List | Add Credential | Credential Details |
+| Vault Lock | Vault Home | New Credential |
 | :---: | :---: | :---: |
-| ![List](public/screens/list.jpg) | ![Add](public/screens/add.jpg) | ![Details](public/screens/details.jpg) |
+| ![Vault Lock](public/screens/lock.jpg) | ![Vault Home](public/screens/vault.jpg) | ![New Credential](public/screens/add.jpg) |
+
+| Credential Detail | Edit & Password Generator | Authenticator (2FA) |
+| :---: | :---: | :---: |
+| ![Detail](public/screens/detail.jpg) | ![Edit with Generator](public/screens/edit-generator.jpg) | ![2FA](public/screens/totp.jpg) |
+
+| Security Audit | Trash (Multi-Select) | Settings, Backups & Trash |
+| :---: | :---: | :---: |
+| ![Audit](public/screens/audit.jpg) | ![Trash Multi-Select](public/screens/trash-multiselect.jpg) | ![Settings](public/screens/settings.jpg) |
+
+### Backup & Restore Modals
+
+| Export Encrypted Backup | Import Backup | Google Drive Backup | Restore from Drive |
+| :---: | :---: | :---: | :---: |
+| ![Export Backup](public/screens/export-backup.jpg) | ![Import Backup](public/screens/import-backup.jpg) | ![Drive Upload](public/screens/drive-upload.jpg) | ![Drive Restore](public/screens/drive-restore.jpg) |
 
 ## Technology Stack
 
 | Area | Technology |
 | :--- | :--- |
-| UI framework | React 18.2.0 |
-| JavaScript syntax | JavaScript and JSX |
+| UI framework | React 18.2.0 (`react-dom` 18.2.0) |
 | Build tool | Vite 7.3.0 |
-| Styling | Tailwind CSS 4.1.18 and CSS |
+| Styling | Tailwind CSS 4.1.18 & PostCSS |
 | Icons | Lucide React |
-| Android bridge | Apache Capacitor 8.0.0 |
-| Native Android entry point | Java |
-| Android build system | Gradle |
-| Android UI support | AndroidX |
-| Android automation | GitHub Actions |
+| QR & encoding | `jsqr`, `cbor-x` |
+| Testing | Vitest 5.1.2, React Testing Library, jsdom |
+| Mobile bridge | Capacitor 8 (`@capacitor/core`, `app`, `camera`, `filesystem`, `share`, `android`, `cli`) |
+| Native biometrics | `@capgo/capacitor-native-biometric` |
+| CI/CD & signing | GitHub Actions, Gradle, `apksigner` |
 
-Koshak is a **React web application wrapped in an Android WebView**, not a React Native or Expo application.
+Koshak is a **local-first React web application wrapped in an Android WebView** via Capacitor.
 
 ## Android Architecture
 
@@ -121,78 +108,44 @@ React / JSX interface
 Vite build output (dist/)
         |
         v
-Apache Capacitor
+Capacitor sync (npx cap sync android)
         |
         v
-Java MainActivity (BridgeActivity)
-        |
-        v
-Android WebView / APK
+Android WebView / Signed Release APK
 ```
-
-Key native Android files:
-
-- [MainActivity.java](android/app/src/main/java/com/example/app/MainActivity.java)
-- [AndroidManifest.xml](android/app/src/main/AndroidManifest.xml)
-- [Android app build configuration](android/app/build.gradle)
-- [Capacitor configuration](capacitor.config.json)
-
-The Android package currently uses:
-
-- Minimum SDK: 24
-- Target SDK: 36
-- Compile SDK: 36
-- Java compatibility: Java 18
-- Package/application ID: `com.example.app`
 
 ## Project Structure
 
 ```text
-safeVault-credential-manager/
-├── .github/workflows/android.yml
+koshak-credential-manager/
+├── .github/workflows/
 ├── android/
-│   ├── app/src/main/
-│   └── app/build.gradle
 ├── public/screens/
 ├── src/
-│   ├── App.jsx
-│   ├── index.css
-│   └── main.jsx
+│   ├── components/
+│   ├── hooks/
+│   ├── services/
+│   ├── tests/
+│   ├── utils/
+│   └── App.jsx
 ├── capacitor.config.json
-├── index.html
 ├── package.json
-├── postcss.config.js
-├── tailwind.config.js
 └── vite.config.js
 ```
 
-The complete application UI and state management are in [src/App.jsx](src/App.jsx).
-
 ## Prerequisites
 
-For web development:
-
-- Node.js 18 or newer
-- npm
-
-For Android builds:
-
-- JDK 18 or newer
-- Android SDK
-- Android build tools supporting SDK 36
-- Android Studio or a compatible Gradle environment
-
-The GitHub Actions workflow currently uses Node.js 22 and JDK 21.
+* Node.js (22+ recommended for CI parity) and `npm`
+* JDK 21 (Temurin) and Android SDK / build-tools for local Gradle builds
+* GitHub Actions secrets configured for release signing (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`)
 
 ## Installation
 
 ```bash
-git clone https://github.com/aadhar41/safeVault-credential-manager.git
-cd safeVault-credential-manager
+git clone https://github.com/aadhar41/koshak-credential-manager.git
+cd koshak-credential-manager
 npm ci
 ```
-
-Use `npm install` instead of `npm ci` if you need to update the npm lockfile.
 
 ## Running the Web App
 
@@ -200,144 +153,55 @@ Use `npm install` instead of `npm ci` if you need to update the npm lockfile.
 npm run dev
 ```
 
-Vite will print the local development URL in the terminal.
-
-## Building the Android APK
-
-Build the web assets and copy them into the Android project:
+To preview the production bundle locally:
 
 ```bash
+npm run preview
+```
+
+## Building and Signing the Android APK
+
+```bash
+npm test
 npm run build
 npx cap sync android
 ```
 
-Build a debug APK:
-
-```bash
-cd android
-./gradlew assembleDebug
-```
-
-On Windows, use:
-
-```powershell
-cd android
-.\gradlew.bat assembleDebug
-```
-
-The debug APK is generated under:
-
-```text
-android/app/build/outputs/apk/debug/
-```
-
-The GitHub Actions workflow in [.github/workflows/android.yml](.github/workflows/android.yml) builds the Android project and uploads a debug APK artifact.
+Release APKs are built, signed, and verified with `apksigner` in GitHub Actions on pushes to `main`/`master` or `v*` tags. Keep release keystores out of Git (store backups in your password manager/encrypted archive).
 
 ## Available npm Scripts
 
 | Command | Function |
 | :--- | :--- |
-| `npm run dev` | Start the Vite development server |
-| `npm run build` | Build the web app into `dist/` |
-| `npm test` | Placeholder only; currently no test suite is configured |
+| `npm run dev` | Start the Vite dev server |
+| `npm run build` | Build production assets into `dist/` |
+| `npm run preview` | Preview the built `dist/` bundle locally |
+| `npm test` | Run the Vitest suite once (`vitest run`) |
+| `npm run test:watch` | Run Vitest in watch mode (`vitest`) |
 
-## Data Storage
+## Storage, Backup, and Security
 
-Credential records are stored under the browser local-storage key:
-
-```text
-safevault_credentials
-```
-
-The application serializes all credentials to JSON and writes the JSON to `localStorage`. Deleting an entry or saving a new entry updates this value.
-
-Attached files are converted to Base64 data URLs, making them part of the same browser-stored JSON payload. Clearing browser/WebView storage removes the data.
-
-> [!IMPORTANT]
-> Browser storage is not an encrypted credential database. Anyone with access to the device, backup, debugging tools, or WebView storage may be able to read the stored records.
-
-## Import and Export
-
-Exports contain the plain credential objects, including usernames, passwords, notes, and attachment Base64 URLs.
-
-Import accepts a JSON array, asks for confirmation, and adds the imported records before the existing records. Invalid JSON is rejected with an error message.
-
-Export behavior depends on the Android WebView/browser:
-
-1. Try to share a file.
-2. Try to share plain text.
-3. Fall back to browser download.
-4. Fall back to clipboard copy.
-
-## Security Status
-
-The following areas are **not implemented**:
-
-- AES-256-GCM encryption
-- Argon2 or another password-based key derivation function
-- Master-password unlocking
-- Encrypted browser or native database storage
-- TOTP or hardware-key MFA
-- Fingerprint or Face ID authentication
-- Android credential auto-fill
-- Backend synchronization
-- RSA-4096 credential sharing
-- Audit logging
-- Cloud backups
-
-The “Encrypted” badge in the interface is a visual UI state only; it does not indicate that stored data has been encrypted.
-
-Before treating this app as a secure credential manager, implement and test a documented encryption and key-management architecture.
-
-## Roadmap
-
-- [ ] Add a real master-password unlock flow.
-- [ ] Implement password-based key derivation and authenticated encryption.
-- [ ] Move sensitive data to an encrypted native or browser database.
-- [ ] Validate and constrain imported JSON data.
-- [ ] Add fingerprint/Face ID support.
-- [ ] Add Android auto-fill integration.
-- [ ] Add automated unit and UI tests.
-- [ ] Add end-to-end backup encryption.
-- [ ] Add audit logs and secure deletion.
-- [ ] Add a backend and optional cloud synchronization only if required.
-- [ ] Establish a meaningful release and version policy.
+* Vault records are encrypted client-side before persistence; always keep a verified encrypted `.koshak` backup and passphrase before reinstalling or changing signing keys.
+* Installing an APK signed with a different keystore requires uninstalling the conflicting build first.
 
 ## Testing
 
-No automated test files or test framework are currently configured. `npm test` is a placeholder and does not execute a test suite.
-
-The Android project contains generated example JUnit and Espresso test files, but they have not been configured as an application-specific test suite.
+```bash
+npm test
+```
 
 ## Troubleshooting
 
-### Gradlew cannot find Java
-
-Set `org.gradle.java.home` in the local Gradle environment or remove the Windows-specific Java path if it is inherited from `android/gradle.properties`.
-
-### Android build fails with SDK errors
-
-Install Android SDK 36 and verify that Android Studio or the command-line SDK manager provides the required build tools.
-
-### Local credentials disappear
-
-Check whether the Android WebView cleared app storage, browser storage, or app data. This app stores credentials in `localStorage`.
-
-### Export does not download
-
-Some Android WebViews restrict downloads or file sharing. The app attempts multiple fallbacks, including the Web Share API and clipboard copy.
+* **Signature verification failed (`META-INF` / unsigned APK):** Confirm all four GitHub Actions signing secrets are populated and passed to the Gradle release task.
+* **Upgrade install rejected on Android:** Export and verify your encrypted backup, uninstall the previous build if its signing certificate differs, and install the new APK.
+* **Modal/header clipping on Android WebView:** Rebuild `dist/`, run `npx cap sync android`, and verify safe-area bottom padding on modals and bottom navigation.
 
 ## Contributing
 
-Contributions are welcome. Please keep credential-security claims aligned with actual implementation and test major changes before submitting them.
-
-Before contributing:
-
-1. Add a focused issue describing the change.
-2. Do not commit credentials or personal data.
-3. Do not describe unimplemented functionality as complete.
-4. Run `npm run build` and verify Android sync/build results for native changes.
+1. Keep security and feature claims aligned with actual code and tests.
+2. Never commit keystores, passwords, or personal exports.
+3. Run `npm test` and `npm run build` before pushing.
 
 ## License
 
-The root [package.json](package.json) declares the ISC license. No standalone `LICENSE` file is currently present, and there is no separate license text in the repository.
+Declared as `ISC` in [package.json](package.json).
