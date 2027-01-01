@@ -115,14 +115,19 @@ const GoogleDriveModal = ({
         </div>
 
         {mode === 'export' ? (
-          <form onSubmit={handleExport} className="mt-4 space-y-3">
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Backup passphrase" className="w-full rounded-xl border border-slate-700 bg-[#162338] px-3 py-2.5 text-sm" />
-            <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Confirm backup passphrase" className="w-full rounded-xl border border-slate-700 bg-[#162338] px-3 py-2.5 text-sm" />
-            {error && <p role="alert" className="flex items-center gap-2 text-xs text-red-300"><AlertCircle size={14} />{error}</p>}
-            <button type="submit" disabled={busy} className="w-full rounded-xl bg-[#D6BA82] py-3 text-sm font-bold text-[#0E1726] disabled:opacity-60">
-              {busy ? 'Uploading...' : 'Upload Encrypted Backup'}
-            </button>
-          </form>
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-[#060B14]/70 backdrop-blur-[2px]">
+            <div className="w-full max-w-md rounded-t-3xl bg-[#0E1726] text-white p-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,24px))] shadow-2xl border-t border-white/10">
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/25" />
+                <form onSubmit={handleExport} className="mt-4 space-y-3">
+                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Backup passphrase" className="w-full rounded-xl border border-slate-700 bg-[#162338] px-3 py-2.5 text-sm" />
+                  <input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Confirm backup passphrase" className="w-full rounded-xl border border-slate-700 bg-[#162338] px-3 py-2.5 text-sm" />
+                  {error && <p role="alert" className="flex items-center gap-2 text-xs text-red-300"><AlertCircle size={14} />{error}</p>}
+                  <button type="submit" disabled={busy} className="w-full rounded-xl bg-[#D6BA82] py-3 text-sm font-bold text-[#0E1726] disabled:opacity-60">
+                    {busy ? 'Uploading...' : 'Upload Encrypted Backup'}
+                  </button>
+                </form>
+              </div>
+        </div>
         ) : (
           <form onSubmit={handleImport} className="mt-4 space-y-3">
             <button type="button" onClick={handleLoadBackups} disabled={busy} className="w-full rounded-xl border border-[#D6BA82]/40 px-3 py-2.5 text-sm font-bold text-[#EFE0B9] disabled:opacity-60">

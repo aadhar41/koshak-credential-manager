@@ -1,7 +1,23 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, beforeEach } from 'vitest';
 import App from '../App';
 import { initializeNewVault } from '../services/storage/vaultStorage';
+
+// Detail actions save first and then return to the list
+const waitForList = () =>
+  waitFor(() => {
+    expect(screen.queryByRole('button', { name: 'Back to vault' })).not.toBeInTheDocument();
+  });
+
+// Search only the bottom navigation, so other buttons can't match
+const openTab = (name) => {
+  const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
+  fireEvent.click(within(nav).getByRole('button', { name }));
+};
+
+const openRecord = async () => {
+  fireEvent.click(await screen.findByText('Old Router Admin'));
+};
 
 describe('Koshak Archive & Recoverable Trash (SV-012)', () => {
   beforeEach(() => {
@@ -37,59 +53,32 @@ describe('Koshak Archive & Recoverable Trash (SV-012)', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /Unlock Vault/i }));
 
-    await waitFor(() => {
-      expect(screen.getByText('Old Router Admin')).toBeInTheDocument();
-    });
+    // Archive
+    await openRecord();
+    fireEvent.click(screen.getByRole('button', { name: 'Archive credential' }));
+    await waitForList();
+    expect(screen.getByText(/No credentials found/i)).toBeInTheDocument();
 
-    // Open detail and Archive it
-    fireEvent.click(screen.getByText('Old Router Admin'));
-    fireEvent.click(screen.getByRole('button', { name: /Archive credential|Archive/i }));
+    // Unarchive
+    openTab(/Archive/i);
+    await openRecord();
+    fireEvent.click(screen.getByRole('button', { name: 'Unarchive credential' }));
+    await waitForList();
 
-    await waitFor(() => {
-      expect(screen.getByText(/No credentials found/i)).toBeInTheDocument();
-    });
+    // Move to Trash
+    openTab(/Vault/i);
+    await openRecord();
+    fireEvent.click(screen.getByRole('button', { name: 'Move to trash' }));
+    await waitForList();
+    expect(screen.getByText(/No credentials found/i)).toBeInTheDocument();
 
-    // Switch to Archive tab and restore (unarchive)
-    fireEvent.click(screen.getByRole('button', { name: /Archive/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Old Router Admin')).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByText('Old Router Admin'));
-    fireEvent.click(screen.getByRole('button', { name: /Unarchive credential/i }));
+    // Restore
+    openTab(/Trash/i);
+    await openRecord();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore credential' }));
+    await waitForList();
 
-    // Wait for async unarchive to navigate back to Home before switching tabs
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Vault/i })).toBeInTheDocument();
-    });
-
-    // Switch back to Vault tab and Move to Trash
-    fireEvent.click(screen.getByRole('button', { name: /Vault/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Old Router Admin')).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByText('Old Router Admin'));
-    fireEvent.click(screen.getByRole('button', { name: /Move to trash/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/No credentials found/i)).toBeInTheDocument();
-    });
-
-    // Switch to Trash tab and restore it
-    fireEvent.click(screen.getByRole('button', { name: /Trash/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Old Router Admin')).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByText('Old Router Admin'));
-    fireEvent.click(screen.getByRole('button', { name: /Restore credential/i }));
-
-    // Wait for async restore to navigate back to Home before switching tabs
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Vault/i })).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /Vault/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Old Router Admin')).toBeInTheDocument();
-    });
+    openTab(/Vault/i);
+    expect(await screen.findByText('Old Router Admin')).toBeInTheDocument();
   }, 15000);
 });

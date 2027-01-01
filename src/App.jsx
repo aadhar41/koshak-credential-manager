@@ -1627,91 +1627,98 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
   );
 
   const renderDetail = () => (
-    <div className="flex flex-col h-full bg-slate-50">
-      <header className="p-4 pt-[calc(1rem+env(safe-area-inset-top))] bg-white border-b flex items-center justify-between sticky top-0 z-10">
-        <div className="flex items-center gap-4">
-          <button onClick={() => setView('home')} className="p-2 hover:bg-slate-100 rounded-full text-slate-600">
-            <ChevronLeft />
+    <div className="flex flex-col h-full w-full max-w-full overflow-x-hidden bg-slate-50">
+      <header className="px-3 py-3 pt-[calc(0.75rem+env(safe-area-inset-top))] bg-white border-b flex items-center justify-between gap-2 sticky top-0 z-10">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => setView('home')}
+            aria-label="Back to vault"
+            className="w-10 h-10 shrink-0 flex items-center justify-center hover:bg-slate-100 active:scale-95 rounded-full text-slate-700 transition"
+          >
+            <ChevronLeft size={20} />
           </button>
-          <h2 className="text-lg font-bold truncate max-w-[200px]">{selectedItem.title}</h2>
+          <h2 className="text-base font-bold text-[#0E1726] truncate min-w-0">
+            {selectedItem.title}
+          </h2>
         </div>
-        <div className="flex items-center gap-1">
+
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             aria-label={selectedItem.isFavorite ? 'Remove from favorites' : 'Add to favorites'}
             onClick={() => toggleFavorite(selectedItem.id)}
-            className={`p-2 rounded-full transition-colors ${
-              selectedItem.isFavorite ? 'text-amber-500 bg-amber-50' : 'text-slate-400 hover:bg-slate-100'
+            className={`w-10 h-10 flex items-center justify-center rounded-full transition active:scale-95 ${
+              selectedItem.isFavorite ? 'text-amber-500 bg-amber-50' : 'text-slate-500 hover:bg-slate-100'
             }`}
           >
-            <Star size={20} className={selectedItem.isFavorite ? 'fill-amber-400' : ''} />
+            <Star size={19} className={selectedItem.isFavorite ? 'fill-amber-400' : ''} />
           </button>
+
           {!selectedItem.isTrashed && (
             <button
               type="button"
               aria-label={selectedItem.isArchived ? 'Unarchive credential' : 'Archive credential'}
               onClick={() => toggleArchiveCredential(selectedItem.id)}
-              className={`p-2 rounded-full transition-colors ${
-                selectedItem.isArchived ? 'text-[#B39256] bg-amber-50' : 'text-slate-500 hover:bg-slate-100'
+              className={`w-10 h-10 flex items-center justify-center rounded-full transition active:scale-95 ${
+                selectedItem.isArchived ? 'text-[#B39256] bg-amber-50' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              <Archive size={20} />
+              <Archive size={18} />
             </button>
           )}
+
           {selectedItem.isTrashed ? (
             <button
               type="button"
               aria-label="Restore credential"
               onClick={() => restoreCredential(selectedItem.id)}
-              className="p-2 text-emerald-600 hover:bg-emerald-50 rounded-full"
+              className="w-10 h-10 flex items-center justify-center text-emerald-600 hover:bg-emerald-50 active:scale-95 rounded-full transition"
             >
-              <RotateCcw size={20} />
+              <RotateCcw size={18} />
             </button>
           ) : (
             <button
               type="button"
               aria-label="Edit credential"
               onClick={() => startEditCredential(selectedItem)}
-              className="p-2 text-[#B39256] hover:bg-amber-50 rounded-full"
+              className="w-10 h-10 flex items-center justify-center text-[#B39256] hover:bg-amber-50 active:scale-95 rounded-full transition"
             >
-              <Pencil size={20} />
+              <Pencil size={18} />
             </button>
           )}
+
           <button
             type="button"
             aria-label={selectedItem.isTrashed ? 'Delete permanently' : 'Move to trash'}
             onClick={() => deleteCredential(selectedItem.id)}
-            className="p-2 text-red-500 hover:bg-red-50 rounded-full"
+            className="w-10 h-10 flex items-center justify-center text-red-600 hover:bg-red-50 active:scale-95 rounded-full transition"
           >
-            <Trash2 size={20} />
+            <Trash2 size={18} />
           </button>
         </div>
       </header>
 
-      <main className="flex-1 overflow-y-auto no-scrollbar p-6 pb-[calc(96px+env(safe-area-inset-bottom,24px))] space-y-6">
+      <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden no-scrollbar p-4 pb-[calc(7.5rem+env(safe-area-inset-bottom,24px))] space-y-4">
         {selectedItem.totpSecret && (
-          <div className="bg-slate-900 text-white rounded-2xl p-5 shadow-sm flex items-center justify-between">
-            <div>
+          <div className="bg-[#0E1726] text-white rounded-2xl p-4 shadow-sm flex items-center justify-between gap-3 min-w-0">
+            <div className="min-w-0">
               <p className="text-[10px] uppercase font-bold text-amber-300 tracking-wider flex items-center gap-1.5">
-                <KeyRound size={12} />
-                2FA Authenticator Code
+                <KeyRound size={12} className="shrink-0" />
+                <span className="truncate">2FA Authenticator Code</span>
               </p>
-              <p className="text-2xl font-mono font-bold tracking-widest mt-1" data-testid="totp-code">
+              <p className="text-2xl font-mono font-bold tabular-nums tracking-wider mt-1" data-testid="totp-code">
                 {totpCode ? formatTotpCode(totpCode) : '--- ---'}
               </p>
               <p className="text-[11px] text-slate-400 mt-1">Refreshes in {totpRemaining}s</p>
-              {totpError && (
-                <p role="alert" className="mt-1 text-[11px] text-red-300">
-                  {totpError}
-                </p>
-              )}
+              {totpError && <p role="alert" className="mt-1 text-[11px] text-red-300">{totpError}</p>}
             </div>
             <button
               type="button"
               aria-label="Copy 2FA code"
               disabled={!totpCode}
               onClick={() => handleCopyField('totp', totpCode)}
-              className="p-3 rounded-xl bg-white/10 hover:bg-white/20 transition-colors disabled:opacity-40"
+              className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 active:scale-95 transition disabled:opacity-40"
             >
               {copiedField === 'totp' ? <Check size={18} className="text-emerald-400" /> : <Copy size={18} />}
             </button>
@@ -1728,7 +1735,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                 <div className="flex-1">
                   <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Username</p>
                   <div className="flex items-center justify-between">
-                    <p className="text-slate-900 font-medium">{selectedItem.username}</p>
+                    <p className="text-slate-900 font-medium break-all">{selectedItem.username}</p>
                     <button
                       type="button"
                       aria-label="Copy username"
@@ -1750,7 +1757,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
                 <div className="flex-1">
                   <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Email</p>
                   <div className="flex items-center justify-between">
-                    <p className="text-slate-900 font-medium">{selectedItem.email}</p>
+                    <p className="text-slate-900 font-medium break-all">{selectedItem.email}</p>
                     <button
                       type="button"
                       aria-label="Copy email"
@@ -1771,7 +1778,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               <div className="flex-1">
                 <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Password</p>
                 <div className="flex items-center justify-between">
-                  <p className="text-slate-900 font-mono font-bold tracking-widest">
+                  <p className="text-slate-900 font-mono font-bold tracking-widest break-all">
                     {showPassword[selectedItem.id] ? selectedItem.password : '••••••••••••'}
                   </p>
                   <div className="flex items-center gap-2">
@@ -1824,7 +1831,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
               <FileText size={16} className="text-slate-400" />
               <p className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">Secure Notes</p>
             </div>
-            <p className="text-slate-700 text-sm whitespace-pre-wrap leading-relaxed">{selectedItem.notes}</p>
+            <p className="text-slate-700 text-sm whitespace-pre-wrap leading-relaxed break-words">{selectedItem.notes}</p>
           </div>
         )}
 
@@ -1871,6 +1878,7 @@ const App = ({ kdfIterations, autoLockMs = DEFAULT_AUTO_LOCK_MS }) => {
       </main>
     </div>
   );
+
 
   const renderAudit = () => {
     const scoreColor =
